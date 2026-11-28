@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0F172A" />
+  <title>SaathiVoice — Eyes-Free Voice Companion</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230F172A'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E🎙️%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-stage">
+    <!-- Mobile-First App Shell (max-width: 430px) -->
+    <main id="appShell" class="phone-shell" aria-live="polite">
+      <!-- ==================== ELDER MODE ==================== -->
+      <section id="elderView" class="elder-view" aria-label="Elder Voice Companion">
+        <!-- Top 10%: Caretaker Lock (3s hold + PIN 1234) -->
+        <header class="elder-top">
+          <div class="elder-status-pills">
+            <span class="status-pill status-pill--lang" title="Active demo languages: English &amp; Hindi. Extensible to regional Indian languages.">EN • हिं</span>
+            <span id="offlineBadge" class="status-pill status-pill--offline hidden">OFFLINE • SMS READY</span>
+            <span id="alarmBadge" class="status-pill status-pill--alarm hidden"></span>
+            <span id="hapticPulseBadge" class="status-pill status-pill--haptic hidden" aria-hidden="true"></span>
+          </div>
+
+          <button
+            id="caretakerLockBtn"
+            type="button"
+            class="caretaker-lock-btn"
+            aria-label="Caretaker Settings. Press and hold for 3 seconds to unlock."
+          >
+            <span class="lock-ring" aria-hidden="true">
+              <svg class="lock-progress-svg" viewBox="0 0 36 36">
+                <circle class="lock-progress-bg" cx="18" cy="18" r="15"></circle>
+                <circle id="lockProgressArc" class="lock-progress-fg" cx="18" cy="18" r="15"></circle>
+              </svg>
+              <span class="lock-icon">🔒</span>
+            </span>
+            <span id="caretakerLockLabel" class="lock-label">Caretaker</span>
+          </button>
+        </header>
+
+        <!-- Center 75%: Live Spoken Text Confirmation + Full-width Tappable Voice Canvas + Active Flow Cards -->
+        <section id="voiceCanvasWrap" class="elder-center">
+          <div id="liveTranscriptBar" class="live-transcript-bar hidden" aria-live="polite">
+            <div class="live-transcript-head">
+              <span id="liveTranscriptTag" class="live-transcript-tag">🎙️ Listening</span>
+              <span id="liveLevelMeter" class="live-level-meter hidden" aria-hidden="true">
+                <span id="liveLevelFill" class="live-level-fill"></span>
+              </span>
+            </div>
+            <p id="liveTranscriptValue" class="live-transcript-value"></p>
+          </div>
+
+          <div class="elder-stage-body">
+            <!-- Default / Listening / Thinking / Speaking Voice Canvas -->
+            <button
+              id="voiceCanvasBtn"
+              type="button"
+              class="voice-canvas state-idle"
+              aria-label="Tap anywhere in the center to speak"
+            >
+              <div class="voice-orb-wrap" aria-hidden="true">
+                <div class="voice-orb-ring ring-outer"></div>
+                <div class="voice-orb-ring ring-inner"></div>
+                <div class="voice-orb-core">
+                  <span id="voiceOrbIcon" class="voice-orb-icon">🎙️</span>
+                </div>
+              </div>
+
+              <div id="voiceStateText" class="voice-state-text">Tap &amp; Speak</div>
+              <div id="voiceSubText" class="voice-sub-text">बोलने के लिए स्क्रीन छूएँ</div>
+
+              <div id="transcriptBox" class="transcript-box hidden">
+                <p id="transcriptText" class="transcript-text"></p>
+              </div>
+
+              <div id="replyBox" class="reply-box hidden">
+                <p id="replyText" class="reply-text"></p>
+              </div>
+            </button>
+
+            <!-- Dynamic Action Overlay inside Center 75% (YES/NO, Choices, Cab, Call, SOS, Memory, Alarm) -->
+            <div id="flowOverlay" class="flow-overlay hidden" role="region" aria-live="assertive"></div>
+          </div>
+        </section>
+
+        <!-- Bottom 15%: Solid Red SOS Button (No Confirmation) -->
+        <footer class="elder-bottom">
+          <button id="sosBtn" type="button" class="sos-btn" aria-label="Emergency SOS. Sends location immediately.">
+            <span class="sos-icon" aria-hidden="true">🚨</span>
+            <span>SOS</span>
+          </button>
+        </footer>
+      </section>
+
+      <!-- ==================== CARETAKER PIN MODAL ==================== -->
+      <div id="pinModal" class="pin-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
+        <div class="pin-card">
+          <h2 id="pinModalTitle" class="pin-title">Caretaker PIN</h2>
+          <p class="pin-subtitle">Enter 4-digit PIN (Default: 1234)</p>
+          <div id="pinDots" class="pin-dots" aria-live="polite">
+            <span class="pin-dot"></span>
+            <span class="pin-dot"></span>
+            <span class="pin-dot"></span>
+            <span class="pin-dot"></span>
+          </div>
+          <p id="pinError" class="pin-error hidden">Incorrect PIN. Try 1234.</p>
+
+          <div class="pin-pad">
+            <button type="button" class="pin-key" data-digit="1">1</button>
+            <button type="button" class="pin-key" data-digit="2">2</button>
+            <button type="button" class="pin-key" data-digit="3">3</button>
+            <button type="button" class="pin-key" data-digit="4">4</button>
+            <button type="button" class="pin-key" data-digit="5">5</button>
+            <button type="button" class="pin-key" data-digit="6">6</button>
+            <button type="button" class="pin-key" data-digit="7">7</button>
+            <button type="button" class="pin-key" data-digit="8">8</button>
+            <button type="button" class="pin-key" data-digit="9">9</button>
+            <button type="button" id="pinCancelBtn" class="pin-key pin-key--action">Cancel</button>
+            <button type="button" class="pin-key" data-digit="0">0</button>
+            <button type="button" id="pinBackspaceBtn" class="pin-key pin-key--action">⌫</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== CARETAKER HUB ==================== -->
+      <section id="caretakerView" class="caretaker-view hidden" aria-label="Caretaker Hub">
+        <header class="hub-header">
+          <div>
+            <h1 class="hub-title">Caretaker Hub</h1>
+            <p class="hub-subtitle">One-time personal setup for SaathiVoice</p>
+          </div>
+          <button id="exitCaretakerBtn" type="button" class="hub-exit-btn">
+            ← Elder Mode
+          </button>
+        </header>
+
+        <nav class="hub-tabs" role="tablist" aria-label="Caretaker Sections">
+          <button type="button" class="hub-tab active" data-tab="profile">Setup</button>
+          <button type="button" class="hub-tab" data-tab="memory">Memory</button>
+          <button type="button" class="hub-tab" data-tab="logs">Activity</button>
+          <button type="button" class="hub-tab" data-tab="demo">Demo</button>
+        </nav>
+
+        <div class="hub-content">
+          <!-- Tab 1: Places, Contacts & Language -->
+          <div id="tab-profile" class="hub-panel active">
+            <div class="hub-card">
+              <h2 class="hub-card-title">Elder Profile &amp; Language</h2>
+              <label class="field-label">
+                <span>Elder's Name</span>
+                <input id="elderNameInput" type="text" class="hub-input" />
+              </label>
+              <label class="field-label">
+                <span>Speech Recognition Language</span>
+                <select id="asrLangSelect" class="hub-input">
+                  <option value="auto">Auto-detect: English &amp; Hindi (Recommended)</option>
+                  <option value="hi-IN">Hindi / Hinglish (hi-IN)</option>
+                  <option value="en-IN">Indian English (en-IN)</option>
+                  <option value="kn-IN" disabled>Kannada (kn-IN) — Extensible / Coming Soon</option>
+                  <option value="ta-IN" disabled>Tamil (ta-IN) — Extensible / Coming Soon</option>
+                  <option value="mr-IN" disabled>Marathi (mr-IN) — Extensible / Coming Soon</option>
+                  <option value="te-IN" disabled>Telugu (te-IN) — Extensible / Coming Soon</option>
+                </select>
+              </label>
+              <div class="lang-roadmap-card">
+                <div><strong>Active Demo Languages:</strong> English, Hindi (Hinglish)</div>
+                <div class="hub-hint">Extensible plugin architecture: Kannada, Tamil, Marathi &amp; Telugu can be added via the modular voice registry.</div>
+              </div>
+            </div>
+
+            <div class="hub-card">
+              <div class="hub-card-head">
+                <h2 class="hub-card-title">Saved Places</h2>
+                <button id="addPlaceBtn" type="button" class="hub-small-btn">+ Add</button>
+              </div>
+              <div id="placesList" class="hub-list"></div>
+            </div>
+
+            <div class="hub-card">
+              <div class="hub-card-head">
+                <h2 class="hub-card-title">Contacts &amp; Emergency</h2>
+                <button id="addContactBtn" type="button" class="hub-small-btn">+ Add</button>
+              </div>
+              <div id="contactsList" class="hub-list"></div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Memory Vault -->
+          <div id="tab-memory" class="hub-panel hidden">
+            <div class="hub-card">
+              <div class="hub-card-head">
+                <h2 class="hub-card-title">Memory Vault</h2>
+                <button id="addMemoryBtn" type="button" class="hub-small-btn">+ Add Fact</button>
+              </div>
+              <p class="hub-hint">SaathiVoice only answers from saved facts and never invents details.</p>
+              <div id="memoryList" class="hub-list"></div>
+            </div>
+
+            <div class="hub-card">
+              <h2 class="hub-card-title">Active Alarms &amp; Cab</h2>
+              <div id="activeItemsList" class="hub-list"></div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Activity Log -->
+          <div id="tab-logs" class="hub-panel hidden">
+            <div class="hub-card">
+              <div class="hub-card-head">
+                <h2 class="hub-card-title">Real-Time Activity Log</h2>
+                <button id="clearLogsBtn" type="button" class="hub-small-btn hub-small-btn--danger">Clear</button>
+              </div>
+              <div id="activityLogList" class="activity-list"></div>
+            </div>
+
+            <div class="hub-card">
+              <button id="resetDemoBtn" type="button" class="hub-reset-btn">Reset Pre-Loaded Demo Data</button>
+            </div>
+          </div>
+
+          <!-- Tab 4: Caretaker Hub Demo Controls -->
+          <div id="tab-demo" class="hub-panel hidden">
+            <div id="hubDemoMount"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== DESKTOP COLLAPSIBLE DEMO CONTROLS DRAWER ==================== -->
+    <aside id="desktopDemoDrawer" class="desktop-demo-drawer" aria-label="Demo Controls">
+      <button id="toggleDrawerBtn" type="button" class="drawer-toggle-btn" aria-expanded="true">
+        <span class="drawer-toggle-title">🎛️ Demo Controls</span>
+        <span id="drawerChevron" class="drawer-chevron">▾</span>
+      </button>
+
+      <div id="drawerBody" class="drawer-body">
+        <div id="desktopDemoMount">
+          <!-- Shared Demo Controls Template Cloned/Mounted Here -->
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Reusable Demo Controls Panel Template (mounted on desktop drawer & Caretaker Hub Demo tab) -->
+  <template id="demoControlsTemplate">
+    <div class="demo-panel">
+      <p class="demo-caption js-voice-engine-status" style="color:#86efac; font-weight:700;">
+        Checking local open-source voice engine...
+      </p>
+      <p class="demo-caption js-lang-scope-status" style="color:#fde047; font-weight:600;">
+        Demo Languages: English &amp; Hindi (Hinglish) • Extensible to Kannada, Tamil, Marathi, Telugu
+      </p>
+      <p class="demo-caption">
+        Simulate voice utterances in English, Hindi, Hinglish &amp; edge cases without speaking into a mic.
+      </p>
+
+      <div class="demo-toggles">
+        <label class="demo-toggle">
+          <input type="checkbox" class="js-noisy-toggle" />
+          <span>🔊 Noisy Input (low confidence)</span>
+        </label>
+        <label class="demo-toggle">
+          <input type="checkbox" class="js-offline-toggle" />
+          <span>📴 Offline Mode (cached + SMS SOS)</span>
+        </label>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">1 · Book Cab Home</div>
+        <div class="demo-btn-grid">
+          <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Mujhe ghar jana hai, cab book kar do">
+            <span class="badge">Hindi</span> "Mujhe ghar jana hai, cab book kar do"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="en" data-text="Book a cab home please">
+            <span class="badge">English</span> "Book a cab home please"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="hinglish" data-text="Book a cab to ghar please">
+            <span class="badge">Hinglish</span> "Book a cab to ghar please"
+          </button>
+        </div>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">2 · Call by Relationship</div>
+        <div class="demo-btn-grid">
+          <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Mere bete ko phone lagao">
+            <span class="badge">Hindi</span> "Mere bete ko phone lagao"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="en" data-text="Call my son Rahul">
+            <span class="badge">English</span> "Call my son Rahul"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="hinglish" data-text="Call my daughter Priya">
+            <span class="badge">Hinglish</span> "Call my daughter Priya"
+          </button>
+        </div>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">3 · Lost / Emergency SOS (Instant)</div>
+        <div class="demo-btn-grid">
+          <button type="button" class="demo-utterance-btn demo-utterance-btn--sos" data-lang="hi" data-text="Main rasta bhool gaya hoon">
+            <span class="badge">Hindi</span> "Main rasta bhool gaya hoon"
+          </button>
+          <button type="button" class="demo-utterance-btn demo-utterance-btn--sos" data-lang="en" data-text="Help! I am lost">
+            <span class="badge">English</span> "Help! I am lost"
+          </button>
+        </div>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">4 · Memory Vault Recall</div>
+        <div class="demo-btn-grid">
+          <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Meri shaam ki BP dawai kaunsi hai?">
+            <span class="badge">Hindi</span> "Meri shaam ki BP dawai kaunsi hai?"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="en" data-text="What is my evening BP medicine?">
+            <span class="badge">English</span> "What is my evening BP medicine?"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="hinglish" data-text="Meri evening BP goli kaunsi hai?">
+            <span class="badge">Hinglish</span> "Meri evening BP goli?"
+          </button>
+        </div>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">5 · Everyday Action (Local Alarm)</div>
+        <div class="demo-btn-grid">
+          <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Shaam 6 baje ka alarm laga do">
+            <span class="badge">Hindi</span> "Shaam 6 baje ka alarm laga do"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="en" data-text="Set an alarm for 6 PM">
+            <span class="badge">English</span> "Set an alarm for 6 PM"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="hinglish" data-text="Evening 6 PM alarm set kar do">
+            <span class="badge">Hinglish</span> "Evening 6 PM alarm set kar do"
+          </button>
+        </div>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">Edge Cases</div>
+        <div class="demo-btn-grid">
+          <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Meri car ki chabi kahan hai?">
+            <span class="badge">Missing Fact</span> "Meri car ki chabi kahan hai?"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="umm wo... Rahul...">
+            <span class="badge">Med Conf</span> "umm wo... Rahul..."
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="blah blah kuch samajh nahi">
+            <span class="badge">Unrecognized</span> Unrecognized speech (1st / 2nd fail)
+          </button>
+        </div>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">Custom Utterance Test</div>
+        <form class="demo-custom-form js-custom-utterance-form">
+          <input type="text" class="demo-custom-input js-custom-utterance-input" placeholder="Type English, Hindi, or Hinglish..." />
+          <button type="submit" class="demo-custom-submit">Speak</button>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

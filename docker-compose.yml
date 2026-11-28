@@ -1,0 +1,9 @@
+services:
+  saathivoice:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - SAATHIVOICE_AUTO_DOWNLOAD=1
+    restart: unless-stopped
