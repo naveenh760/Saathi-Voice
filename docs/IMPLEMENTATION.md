@@ -6,7 +6,7 @@
 
 ## 1. High-Level Architecture
 
-The system follows a lightweight, keyless local client–server architecture that runs in Docker on port `3000` with automatic browser fallback when offline.
+The system runs a keyless local client–server stack in Docker on port `3000`, combining local **STT**, **LLM Tool Routing**, **TTS**, and **offline browser fallback**.
 
 ```mermaid
 flowchart LR
@@ -14,17 +14,18 @@ flowchart LR
     Capture["Mic Capture & 3s Silence Detector (Web Speech Fallback)"]
     Server["Local Python Server (:3000)"]
     STT["Faster-Whisper STT (Auto English/Hindi)"]
+    LLM["Qwen2.5-1.5B LLM Router (Rule Fallback Offline)"]
+    Tools["Modular Tool Registry & Mock Providers"]
     TTS["Piper VITS TTS (0.85x Hindi & English)"]
-    NLU["Semantic Intent & Context Engine"]
     State["Flow State Machine & localStorage Cache"]
 
     UI --> Capture
     Capture -- "Audio" --> Server
     Server --> STT
-    STT -- "Transcript + Language" --> NLU
-    Capture -- "Offline Fallback" --> NLU
-    State -- "Places, Contacts, Memory Vault" --> NLU
-    NLU --> State
+    STT -- "Transcript + Language" --> LLM
+    State -- "Places, Contacts, Memory Vault" --> LLM
+    LLM -- "Tool Call" --> Tools
+    Tools -- "Tool Result" --> State
     State -- "Localized Text" --> Server
     Server --> TTS
     TTS -- "Audio Reply" --> UI
@@ -52,7 +53,16 @@ flowchart LR
 
 ---
 
-## 3. Voice, Language & Haptic Pipeline
+## 3. Open-Weight LLM & Modular Tool Architecture
+
+- **LangChain LCEL Intent & Tool Router:** Built with **LangChain** (`ChatPromptTemplate` → local open-weight **Qwen2.5-1.5B-Instruct** `Q4_K_M` GGUF → `JsonOutputParser` → Pydantic-validated `@tool` execution) grounded with Caretaker Hub context (`places`, `contacts`, `memoryVault`) to select one tool per utterance (`trigger_sos`, `book_cab`, `call_contact`, `recall_memory`, `memory_missing`, `set_alarm`, `unrecognized`).
+- **Deterministic Safety Guardrails:** Emergency phrases bypass LLM latency via a deterministic SOS fast-path; unstored objects (e.g., car keys, wallet) are blocked from false memory matches; hesitant name fragments downgrade confidence to ask a single `YES`/`NO` confirmation.
+- **Mock Tool Providers (Ready for Phase-2 Swap):** Each `@tool` delegates to an abstract provider interface (`LocationProvider`, `CabProvider`, `TelephonyProvider`, `SosDispatchProvider`, `AlarmProvider`, `MemoryVaultProvider`) with Phase-1 mock implementations, so Phase-2 production only swaps provider classes for real APIs (and can swap the LangChain model runnable in one line) without touching the UI.
+- **Offline Fallback:** When offline or if the LLM is unavailable, intent classification seamlessly falls back to the client-side semantic rule matcher.
+
+---
+
+## 4. Voice, Language & Haptic Pipeline
 
 - **Speech Capture & 3-Second Patience:** Opening the mic plays a soft chime, triggers 1 haptic pulse, and monitors audio energy. After speech starts, it waits for **3 seconds of silence** before finalizing so slow or hesitant speakers are not cut off; users can also tap to send immediately. Progressive snapshots stream preview text while speaking.
 - **Speech Synthesis (`0.85x`):** Replies are generated locally by open-source **Piper VITS** neural models (Hindi Devanagari and Indian English) slowed to `0.85x` for elder comprehension, with Web Speech `speechSynthesis` as an offline fallback.
@@ -61,20 +71,12 @@ flowchart LR
 
 ---
 
-## 4. Core Voice Flows & Safety Handling
-
-1. **Book Cab Home:** Reads mock GPS (`MG Road Metro`) and saved `Home` address (`Indiranagar`), prompts for `YES`/`NO` confirmation with the mic reopened, confirms booking (`KA-01-AB-1234 • 4 mins`), and logs a caretaker alert.
-2. **Call by Relationship:** Resolves family roles (`beta` → `Rahul`, `beti` → `Priya`, `doctor` → `Dr. Sharma`) and initiates a call state with an `End Call` control.
-3. **Lost / Emergency SOS:** Triggers immediately from voice or the `SOS` action without confirmation, captures GPS, notifies emergency contacts (`Location sent to Rahul & Priya`), and logs an urgent online/SMS-fallback alert.
-4. **Memory Vault Recall:** Semantically matches personal facts (medicines, keys, visitors) and reads them aloud with a `Repeat` option. Missing facts are never invented—the app offers to call the primary caretaker instead.
-5. **Everyday Action (Alarm):** Parses spoken times (e.g., `Shaam 6 baje` / `6 PM`) and sets a local device alarm.
-6. **Failure & Offline Recovery:** Low-confidence/noisy speech shows `Didn't catch that` and reopens the mic; medium confidence asks a single `YES`/`NO` check; 1st unrecognized input offers 3 choices; 2nd consecutive failure offers a human fallback call to `Rahul`. Offline mode keeps Memory Vault recall and SMS-style SOS active while guiding failed cab requests to call `Rahul`.
-
----
-
 ## 5. API Endpoints & Deployment
 
-- **`GET /api/health` (and `/health`):** Reports server readiness, active STT/TTS engines, active languages, and planned extensible languages.
+- **`GET /api/health` (and `/health`):** Reports readiness for STT (`faster-whisper-small`), TTS (`piper-hi`, `piper-en`), LLM (`qwen2.5-1.5b-instruct-q4_k_m`), registered tools, and active/planned languages.
+- **`GET /api/tools`:** Lists all registered tool schemas and the active provider implementation bound to each capability.
+- **`POST /api/agent/route`:** Accepts `{ utterance, lang, context }`, runs the open-weight LLM tool router + safety guardrails, executes the bound tool provider, and returns the resolved intent and tool output.
+- **`POST /api/tools/cab/confirm`:** Executes the `CabProvider` ride-booking step once the user confirms `YES`.
 - **`POST /api/stt`:** Accepts recorded audio (`WebM`, `WAV`, `Ogg`, `MP4`) and an optional language hint; runs Faster-Whisper (`small`, `int8`) with VAD and returns the transcript, detected language, and confidence score.
 - **`POST /api/tts`:** Accepts text, target language, and playback speed (`0.85`); returns synthesized `audio/wav` audio or `503` if local models are unavailable so the client falls back cleanly.
-- **Containerized Startup:** Packaged with Docker Compose on port `3000` with zero API keys or `.env` files required, downloading the open-source Whisper and Piper Hindi/English models automatically during image build.
+- **Containerized Startup:** Packaged with Docker Compose on port `3000` with zero API keys or `.env` files required, downloading the open-source Whisper, Piper, and Qwen2.5-1.5B models automatically during image build.

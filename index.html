@@ -17,7 +17,7 @@
         <!-- Top 10%: Caretaker Lock (3s hold + PIN 1234) -->
         <header class="elder-top">
           <div class="elder-status-pills">
-            <span class="status-pill status-pill--lang" title="Active demo languages: English &amp; Hindi. Extensible to regional Indian languages.">EN • हिं</span>
+            <span id="activeLangPill" class="status-pill status-pill--lang" title="Active language. Extensible to Hindi and regional Indian languages.">EN</span>
             <span id="offlineBadge" class="status-pill status-pill--offline hidden">OFFLINE • SMS READY</span>
             <span id="alarmBadge" class="status-pill status-pill--alarm hidden"></span>
             <span id="hapticPulseBadge" class="status-pill status-pill--haptic hidden" aria-hidden="true"></span>
@@ -69,7 +69,7 @@
               </div>
 
               <div id="voiceStateText" class="voice-state-text">Tap &amp; Speak</div>
-              <div id="voiceSubText" class="voice-sub-text">बोलने के लिए स्क्रीन छूएँ</div>
+              <div id="voiceSubText" class="voice-sub-text">Tap anywhere &amp; speak slowly</div>
 
               <div id="transcriptBox" class="transcript-box hidden">
                 <p id="transcriptText" class="transcript-text"></p>
@@ -334,6 +334,18 @@
           </button>
           <button type="button" class="demo-utterance-btn" data-lang="hinglish" data-text="Evening 6 PM alarm set kar do">
             <span class="badge">Hinglish</span> "Evening 6 PM alarm set kar do"
+          </button>
+        </div>
+      </div>
+
+      <div class="demo-group">
+        <div class="demo-group-title">6 · General Q&amp;A &amp; Date/Time (LLM)</div>
+        <div class="demo-btn-grid">
+          <button type="button" class="demo-utterance-btn" data-lang="en" data-text="What is today's date?">
+            <span class="badge">Date/Time</span> "What is today's date?"
+          </button>
+          <button type="button" class="demo-utterance-btn" data-lang="en" data-text="What is the capital of India?">
+            <span class="badge">Q&amp;A</span> "What is the capital of India?"
           </button>
         </div>
       </div>

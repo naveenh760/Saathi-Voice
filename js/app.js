@@ -38,7 +38,7 @@ const state = {
   consecutiveFailures: 0,
   noiseRetries: 0,
   flowToken: 0,
-  lastLang: "hi",
+  lastLang: "en",
   noisyMode: false,
   offlineMode: typeof navigator !== "undefined" ? !navigator.onLine : false,
   pinEntry: "",
@@ -66,6 +66,7 @@ const el = {
   replyText: document.getElementById("replyText"),
   flowOverlay: document.getElementById("flowOverlay"),
   sosBtn: document.getElementById("sosBtn"),
+  activeLangPill: document.getElementById("activeLangPill"),
   offlineBadge: document.getElementById("offlineBadge"),
   alarmBadge: document.getElementById("alarmBadge"),
   hapticPulseBadge: document.getElementById("hapticPulseBadge"),
@@ -120,6 +121,10 @@ function vibrate(pulses) {
 }
 
 function updateTopBadges() {
+  if (el.activeLangPill) {
+    el.activeLangPill.textContent =
+      state.lastLang === "hi" ? "HI" : state.lastLang === "hinglish" ? "HINGLISH" : "EN";
+  }
   el.offlineBadge.classList.toggle("hidden", !state.offlineMode);
 
   const upcomingAlarm = (state.data.alarms || []).find((a) => !a.triggered);
@@ -183,7 +188,7 @@ function setVoicePhase(phase, { stateLabel, subLabel, transcript, reply, preserv
   if (transcript) {
     el.transcriptText.textContent = `"${transcript}"`;
     el.transcriptBox.classList.remove("hidden");
-    const heardLabel = state.lastLang === "en" ? "🗣️ You said" : "🗣️ आपने कहा";
+    const heardLabel = state.lastLang === "hi" ? "🗣️ आपने कहा" : "🗣️ You said";
     updateLiveTranscriptBar({
       visible: true,
       tag: `${heardLabel} (${state.lastLang.toUpperCase()})`,
@@ -194,7 +199,7 @@ function setVoicePhase(phase, { stateLabel, subLabel, transcript, reply, preserv
     updateLiveTranscriptBar({
       visible: true,
       tag: "🎙️ Listening",
-      text: state.lastLang === "en" ? "Speak now — listening..." : "बोलिए — सुन रहा हूँ...",
+      text: state.lastLang === "hi" ? "बोलिए — सुन रहा हूँ..." : "Speak now — listening...",
       level: 10,
     });
   } else if (phase === "idle") {
@@ -227,6 +232,7 @@ function renderFlowOverlay(html, extraClass = "") {
 async function speakAndFinish(text, lang, { reopenMicAfter = false, keepOverlay = false, ttsText = null } = {}) {
   const token = ++state.flowToken;
   state.lastLang = normalizeLang(lang);
+  updateTopBadges();
   setVoicePhase("speaking", { reply: text, subLabel: "" });
   await speakText(ttsText || text, state.lastLang, { offline: state.offlineMode });
 
@@ -352,6 +358,34 @@ async function handleNoiseRecovery(lang) {
   });
 }
 
+async function routeWithLlmAgent(utterance, lang) {
+  if (state.offlineMode || !engineCapabilities.llm_ready) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 40000);
+    const res = await fetch("/api/agent/route", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        utterance,
+        lang,
+        context: {
+          places: state.data.places,
+          contacts: state.data.contacts,
+          memoryVault: state.data.memoryVault,
+          offline: state.offlineMode,
+        },
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 async function handleUtterance(rawText, { asrConfidence = 0.92, hintLang = null } = {}) {
   recognizer.stop();
   if (state.mode !== "elder") {
@@ -363,17 +397,14 @@ async function handleUtterance(rawText, { asrConfidence = 0.92, hintLang = null 
 
   setVoicePhase("thinking", { transcript: rawText });
 
-  // Simulate realistic brief processing pause
-  await new Promise((r) => setTimeout(r, 260));
-
   if (state.noisyMode || asrConfidence < 0.45) {
     await handleNoiseRecovery(detectedLang);
     return;
   }
 
-  // Handle pending multi-turn prompt first (unless user shouted SOS)
-  const sosQuickCheck = classifyIntent(rawText, state.data, { asrConfidence, hintLang });
-  if (sosQuickCheck.intent === "SOS") {
+  // Handle SOS fast-path and pending multi-turn prompt first
+  const ruleResult = classifyIntent(rawText, state.data, { asrConfidence, hintLang });
+  if (ruleResult.intent === "SOS") {
     state.pendingPrompt = null;
     state.consecutiveFailures = 0;
     await executeSosFlow(detectedLang, rawText);
@@ -385,7 +416,19 @@ async function handleUtterance(rawText, { asrConfidence = 0.92, hintLang = null 
     if (handled) return;
   }
 
-  const result = sosQuickCheck;
+  // Prefer open-weight LLM tool-calling router when online & ready; fall back to rule NLU offline
+  const llmResult = await routeWithLlmAgent(rawText, detectedLang);
+  const result = llmResult || ruleResult;
+
+  if (llmResult?.tool_call) {
+    addActivityLog(state.data, {
+      type: "voice",
+      title: `LLM Tool: ${llmResult.tool_call.name} (${llmResult.tool_call.provider_mode || "mock"})`,
+      detail: `Engine: ${llmResult.engine || "qwen2.5-1.5b-instruct"} • Input: "${rawText}"`,
+      lang: detectedLang,
+    });
+    renderLogs();
+  }
 
   if (result.intent === "NOISE") {
     await handleNoiseRecovery(detectedLang);
@@ -394,17 +437,24 @@ async function handleUtterance(rawText, { asrConfidence = 0.92, hintLang = null 
 
   if (result.intent === "BOOK_CAB") {
     state.consecutiveFailures = 0;
-    await startBookCabFlow(result.place, detectedLang, rawText);
+    await startBookCabFlow(result.place || getHomePlace(state.data), detectedLang, rawText);
     return;
   }
 
   if (result.intent === "CALL_CONTACT") {
     state.consecutiveFailures = 0;
+    const targetContact = result.contact || getPrimaryContact(state.data);
     if (result.confidence === "medium") {
-      await askConfirmCall(result.contact, detectedLang, rawText);
+      await askConfirmCall(targetContact, detectedLang, rawText);
     } else {
-      await executeCallFlow(result.contact, detectedLang, rawText);
+      await executeCallFlow(targetContact, detectedLang, rawText);
     }
+    return;
+  }
+
+  if (result.intent === "GENERAL_ANSWER") {
+    state.consecutiveFailures = 0;
+    await executeGeneralAnswerFlow(result.title || "SaathiVoice Answer", result.answer || "", detectedLang, rawText);
     return;
   }
 
@@ -547,11 +597,30 @@ async function confirmCabBooking(place, lang) {
   const msg = getMessages(lang);
   const tts = getTtsMessages(lang);
   const primary = getPrimaryContact(state.data);
-  const eta = 4;
-  const plate = "KA-01-AB-1234";
+  let eta = 4;
+  let plate = "KA-01-AB-1234";
+  let pickup = MOCK_GPS.place;
+
+  if (!state.offlineMode) {
+    try {
+      const res = await fetch("/api/tools/cab/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ place, contact: primary }),
+      });
+      if (res.ok) {
+        const booking = await res.json();
+        eta = booking.eta_mins || eta;
+        plate = booking.vehicle_plate || plate;
+        pickup = booking.pickup || pickup;
+      }
+    } catch {
+      // Offline / local fallback
+    }
+  }
 
   state.data.activeCab = {
-    pickup: MOCK_GPS.place,
+    pickup,
     drop: place.address,
     eta,
     plate,
@@ -720,6 +789,43 @@ async function executeSosFlow(lang, rawText = "SOS Button") {
   renderLogs();
 
   await speakAndFinish(reply, lang, { keepOverlay: true, ttsText: ttsReply });
+}
+
+async function executeGeneralAnswerFlow(title, answer, lang, rawText) {
+  const msg = getMessages(lang);
+  const displayAnswer = (answer || "").trim() || "I am here to help.";
+  vibrate(2);
+  state.activeFlowCard = "GENERAL_ANSWER";
+
+  renderFlowOverlay(`
+    <div class="flow-header">
+      <span class="flow-badge">💬 ${escapeHtml(title)}</span>
+      <div class="flow-memory-answer">${escapeHtml(displayAnswer)}</div>
+    </div>
+    <div class="yesno-split" style="flex:0; min-height: 92px;">
+      <button type="button" class="giant-btn giant-btn--primary" id="repeatQaBtn">🔊 ${msg.repeatLabel}</button>
+      <button type="button" class="giant-btn giant-btn--secondary" id="doneQaBtn">Done</button>
+    </div>
+  `);
+
+  document.getElementById("repeatQaBtn")?.addEventListener("click", () => {
+    speakAndFinish(displayAnswer, lang, { keepOverlay: true });
+  });
+  document.getElementById("doneQaBtn")?.addEventListener("click", () => {
+    stopSpeaking();
+    clearFlowOverlay();
+    setVoicePhase("idle");
+  });
+
+  addActivityLog(state.data, {
+    type: "voice",
+    title: title,
+    detail: `Query: "${rawText}" → ${displayAnswer}`,
+    lang,
+  });
+  renderLogs();
+
+  await speakAndFinish(displayAnswer, lang, { keepOverlay: true });
 }
 
 // ==================== FLOW 4: MEMORY VAULT RECALL ====================
@@ -1367,9 +1473,10 @@ function escapeAttr(str) {
 // ==================== INIT & EVENT LISTENERS ====================
 async function updateEngineBadges() {
   const caps = await refreshEngineCapabilities();
+  const llmPart = caps.llm_ready ? ` + ${caps.llm_engine}` : "";
   const label = caps.tts_ready
-    ? `🟢 Local Neural Voice: ${caps.stt_engine} + ${caps.tts_engines.join(", ")}`
-    : `🟡 Browser Voice Fallback (${caps.stt_engine})`;
+    ? `🟢 Local Neural Stack: ${caps.stt_engine} + ${caps.tts_engines.join(", ")}${llmPart}`
+    : `🟡 Browser Fallback (${caps.stt_engine}${llmPart})`;
   document.querySelectorAll(".js-voice-engine-status").forEach((node) => {
     node.textContent = label;
   });
@@ -1383,7 +1490,7 @@ async function updateEngineBadges() {
 }
 
 function init() {
-  state.lastLang = normalizeLang(state.data.asrLang === "auto" ? "hi" : state.data.asrLang || "hi");
+  state.lastLang = normalizeLang(state.data.asrLang === "auto" ? "en" : state.data.asrLang || "en");
   mountDemoControls(el.desktopDemoMount);
   mountDemoControls(el.hubDemoMount);
   updateEngineBadges();
@@ -1450,6 +1557,7 @@ function init() {
   el.asrLangSelect.addEventListener("change", (e) => {
     state.data.asrLang = e.target.value;
     state.lastLang = normalizeLang(e.target.value);
+    updateTopBadges();
     saveData(state.data);
   });
 

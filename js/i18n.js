@@ -37,12 +37,12 @@ function toHindiSpokenName(value) {
 }
 
 export function normalizeLang(lang) {
-  if (!lang) return "hi";
+  if (!lang || lang === "auto") return "en";
   const lower = lang.toLowerCase();
   if (lower === "hinglish") return "hinglish";
   const base = lower.split("-")[0];
-  if (base === "en") return "en";
-  return "hi";
+  if (base === "hi") return "hi";
+  return "en";
 }
 
 function formatList(names, lang, forTts = false) {

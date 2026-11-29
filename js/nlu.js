@@ -45,8 +45,8 @@ export function detectLanguage(text, preferredAsrLang = "auto", hintLang = null)
   if (hiScore >= 2) return "hi";
   if (enScore > 0) return "en";
 
-  if (preferredAsrLang && preferredAsrLang.startsWith("en")) return "en";
-  return "hi";
+  if (preferredAsrLang && preferredAsrLang.startsWith("hi")) return "hi";
+  return "en";
 }
 
 export function cleanUtterance(text) {
@@ -307,7 +307,22 @@ export function classifyIntent(rawText, data, options = {}) {
     };
   }
 
-  // 5. Memory Vault Recall
+  // 5. Date / Time fallback (used when offline)
+  if (/(today'?s date|what date|what day|what time|tareekh|kitne baje|आज की तारीख|तारीख|समय)/.test(lower)) {
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const timeStr = now.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+    return {
+      intent: "GENERAL_ANSWER",
+      confidence: "high",
+      title: "Today's Date & Time",
+      answer: lang === "hi" ? `आज ${dateStr} है और समय ${timeStr} है।` : `Today is ${dateStr}, and the time is ${timeStr}.`,
+      lang,
+      cleaned,
+    };
+  }
+
+  // 6. Memory Vault Recall
   const memoryMatch = findMatchedMemory(tokens, lower, data);
   if (memoryMatch) {
     return {

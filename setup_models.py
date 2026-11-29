@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """
-Download open-source local STT & TTS models for SaathiVoice (English & Hindi demo):
-  - faster-whisper (small, int8) for multilingual STT + auto language detection
+Download open-source local STT, TTS, and lightweight LLM models for SaathiVoice:
+  - faster-whisper (small, int8) for English & Hindi STT + auto language detection
   - Piper hi_IN-priyamvada-medium (Hindi) & en_US-amy-medium (English)
-
-Architecture is extensible: add additional Piper/VITS voices to MODEL_SPECS
-and LANGUAGE_REGISTRY in voice_engine.py to enable regional languages later.
+  - Qwen2.5-1.5B-Instruct (Q4_K_M GGUF) for local intent recognition & tool calling
 """
 
 import os
@@ -26,9 +24,29 @@ PIPER_VOICES = {
     },
 }
 
+LLM_SPEC = {
+    "filename": os.environ.get("SAATHIVOICE_LLM_FILE", "qwen2.5-1.5b-instruct-q4_k_m.gguf"),
+    "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+}
+
 
 def get_models_dir() -> Path:
     return Path(os.environ.get("SAATHIVOICE_MODELS_DIR", ROOT / "models"))
+
+
+def download_file(url: str, dest: Path):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and dest.stat().st_size > 0:
+        print(f"[skip] {dest} already exists")
+        return
+    print(f"[download] {url} -> {dest}")
+    req = urllib.request.Request(url, headers={"User-Agent": "SaathiVoice/1.0"})
+    with urllib.request.urlopen(req, timeout=300) as resp, open(dest, "wb") as out:
+        while True:
+            chunk = resp.read(1024 * 512)
+            if not chunk:
+                break
+            out.write(chunk)
 
 
 def download_tar_bz2(url: str, extract_dir: Path, check_dir: Path):
@@ -56,10 +74,13 @@ def ensure_models(models_dir: Path = None):
     models.mkdir(parents=True, exist_ok=True)
 
     # 1. Download active English & Hindi Piper VITS voices
-    for lang, spec in PIPER_VOICES.items():
+    for _, spec in PIPER_VOICES.items():
         download_tar_bz2(spec["url"], models, models / spec["dir"])
 
-    # 2. Pre-warm faster-whisper small model
+    # 2. Download open-weight Qwen2.5-1.5B-Instruct GGUF for local tool calling
+    download_file(LLM_SPEC["url"], models / "llm" / LLM_SPEC["filename"])
+
+    # 3. Pre-warm faster-whisper small model
     try:
         from faster_whisper import WhisperModel
 
@@ -68,7 +89,7 @@ def ensure_models(models_dir: Path = None):
         model_name = os.environ.get("SAATHIVOICE_WHISPER_MODEL", "small")
         print(f"[download/verify] faster-whisper {model_name} (int8)...")
         WhisperModel(model_name, device="cpu", compute_type="int8", download_root=str(whisper_dir))
-        print("[ready] English & Hindi open-source STT/TTS models are ready!")
+        print("[ready] STT, TTS, and LLM models are ready!")
     except ImportError:
         print("[warn] faster-whisper not installed in this Python environment. Install requirements.txt first.")
 

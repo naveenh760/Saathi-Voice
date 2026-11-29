@@ -11,8 +11,8 @@ This document outlines the architectural, AI, integration, security, and rollout
 | **Voice STT** | Local HTTP Faster-Whisper (`small` on CPU) with periodic previews | Streaming WebSocket ASR (**IndicWhisper / IndicConformer / SraVaani**) on GPU with server-side VAD |
 | **Voice TTS** | Local Piper VITS (English & Hindi at `0.85x`) | Multi-language neural Indic TTS (**Indic Parler-TTS / VITS**) + cached common prompts |
 | **Languages** | English, Hindi, Hinglish (extensible registry) | Full rollout of Kannada, Tamil, Marathi, Telugu, Bengali, Malayalam, Gujarati |
-| **Intent & Memory** | Rule/token semantic matcher over `localStorage` | Constrained LLM tool routing strictly grounded on Caretaker Vault + deterministic SOS safety path |
-| **Real-World Actions** | Mock GPS, simulated cab/call screen, tab-only alarms | Live GPS + ONDC/Uber/Ola APIs, native `tel:`/SIP calling, multi-channel SMS/WhatsApp/push SOS, OS alarms |
+| **Intent & Memory** | Local **Qwen2.5-1.5B-Instruct** tool router + offline client rule fallback over `localStorage` | Scaled/fine-tuned LLM tool routing grounded on cloud Caretaker Vault + deterministic SOS safety path |
+| **Real-World Actions** | Abstract tool provider interfaces backed by Phase-1 mock providers (mock GPS, cab, telephony, SMS SOS, local alarm) | Drop-in production providers (live GPS + ONDC/Uber/Ola APIs, native `tel:`/SIP calling, multi-channel SMS/WhatsApp/push SOS, OS alarms) |
 | **Data & Auth** | Single-device `localStorage` + static PIN `1234` | Cloud DB (PostgreSQL) synced offline-first to IndexedDB; separate Caretaker & Elder apps with hashed auth |
 
 ---

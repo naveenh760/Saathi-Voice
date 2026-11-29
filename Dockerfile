@@ -9,15 +9,18 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     libgomp1 \
+    build-essential \
+    cmake \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN CMAKE_ARGS="-DGGML_NATIVE=ON" pip install --no-cache-dir --no-binary llama-cpp-python -r requirements.txt
 
-# Download open-source STT & TTS models into a cached layer by default
+# Download open-source STT, TTS, and Qwen2.5-1.5B-Instruct models into a cached layer
 COPY setup_models.py /app/setup_models.py
 RUN python setup_models.py
 
+ENV TZ=Asia/Kolkata
 COPY . /app
 
 EXPOSE 3000

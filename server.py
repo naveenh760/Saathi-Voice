@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
 SaathiVoice HTTP server.
-Serves the mobile-first web app on port 3000 plus local open-source
-Faster-Whisper STT (/api/stt) and Indic VITS/Piper TTS (/api/tts) endpoints.
-Starts cleanly with zero secret keys and graceful browser fallback.
+Serves the mobile-first web app on port 3000 plus local open-source:
+  - Faster-Whisper STT (/api/stt)
+  - Piper VITS TTS (/api/tts)
+  - Qwen2.5-1.5B-Instruct LLM Intent & Tool Router (/api/agent/route, /api/tools)
+Starts cleanly with zero secret keys and graceful browser/rule fallback.
 """
 
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +15,8 @@ from pathlib import Path
 import sys
 import threading
 
+from llm_router import llm_router
+from tools.registry import TOOL_SCHEMAS
 from voice_engine import MODELS_DIR, engine
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -37,6 +41,7 @@ class SaathiHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/health", "/api/health"):
             caps = engine.capabilities()
+            llm_caps = llm_router.capabilities()
             self._send_json(
                 200,
                 {
@@ -44,6 +49,24 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                     "app": "SaathiVoice",
                     "mode": "keyless-local",
                     **caps,
+                    **llm_caps,
+                },
+            )
+            return
+
+        if self.path == "/api/tools":
+            self._send_json(
+                200,
+                {
+                    "tools": TOOL_SCHEMAS,
+                    "providers": {
+                        "location": type(llm_router.executor.location).__name__,
+                        "cab": type(llm_router.executor.cab).__name__,
+                        "telephony": type(llm_router.executor.telephony).__name__,
+                        "sos": type(llm_router.executor.sos).__name__,
+                        "alarm": type(llm_router.executor.alarm).__name__,
+                        "memory": type(llm_router.executor.memory).__name__,
+                    },
                 },
             )
             return
@@ -59,6 +82,33 @@ class SaathiHandler(SimpleHTTPRequestHandler):
             return
 
         body = self.rfile.read(content_length)
+
+        if self.path == "/api/agent/route":
+            try:
+                data = json.loads(body.decode("utf-8"))
+                utterance = data.get("utterance", "")
+                lang = data.get("lang", "hi")
+                context = data.get("context") or {}
+                result = llm_router.route_and_execute(utterance=utterance, context=context, lang=lang)
+                if result is None:
+                    self._send_json(503, {"error": "Local LLM model not available; use deterministic NLU fallback"})
+                    return
+                self._send_json(200, result)
+            except Exception as exc:
+                self._send_json(500, {"error": f"LLM routing failed: {exc}"})
+            return
+
+        if self.path == "/api/tools/cab/confirm":
+            try:
+                data = json.loads(body.decode("utf-8"))
+                place = data.get("place") or {}
+                contact = data.get("contact") or {}
+                origin = llm_router.executor.location.get_current_location()
+                booking = llm_router.executor.cab.book_ride(origin, place, contact)
+                self._send_json(200, booking)
+            except Exception as exc:
+                self._send_json(500, {"error": f"Cab booking failed: {exc}"})
+            return
 
         if self.path == "/api/tts":
             try:
@@ -103,7 +153,8 @@ def _bootstrap_models_in_background():
     if os.environ.get("SAATHIVOICE_AUTO_DOWNLOAD", "1") != "1":
         return
     caps = engine.capabilities()
-    if caps["tts_ready"] and len(caps["tts_engines"]) >= 2 and (MODELS_DIR / "whisper").exists():
+    llm_caps = llm_router.capabilities()
+    if caps["tts_ready"] and len(caps["tts_engines"]) >= 2 and (MODELS_DIR / "whisper").exists() and llm_caps["llm_ready"]:
         return
     try:
         from setup_models import ensure_models
@@ -115,6 +166,7 @@ def _bootstrap_models_in_background():
 def _safe_ensure_models(ensure_fn):
     try:
         ensure_fn(MODELS_DIR)
+        llm_router.preload()
     except Exception as exc:
         print(f"[SaathiVoice] Background model download warning: {exc}")
 
@@ -122,9 +174,14 @@ def _safe_ensure_models(ensure_fn):
 def main():
     port = int(os.environ.get("PORT", "3000"))
     _bootstrap_models_in_background()
+    threading.Thread(target=llm_router.preload, daemon=True).start()
     caps = engine.capabilities()
+    llm_caps = llm_router.capabilities()
     server = ThreadingHTTPServer(("0.0.0.0", port), SaathiHandler)
-    print(f"SaathiVoice running on http://0.0.0.0:{port} (STT={caps['stt_engine']}, TTS={caps['tts_engines']})")
+    print(
+        f"SaathiVoice running on http://0.0.0.0:{port} "
+        f"(STT={caps['stt_engine']}, TTS={caps['tts_engines']}, LLM={llm_caps['llm_engine']})"
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

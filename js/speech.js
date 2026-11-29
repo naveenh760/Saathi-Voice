@@ -10,6 +10,9 @@ export const engineCapabilities = {
   tts_ready: false,
   tts_languages: [],
   tts_engines: [],
+  llm_ready: false,
+  llm_engine: "rule-fallback",
+  tools_registered: [],
   active_languages: ["en", "hi", "hinglish"],
   planned_languages: [],
 };
@@ -24,6 +27,9 @@ export async function refreshEngineCapabilities() {
       engineCapabilities.tts_ready = Boolean(data.tts_ready);
       engineCapabilities.tts_languages = Array.isArray(data.tts_languages) ? data.tts_languages : [];
       engineCapabilities.tts_engines = Array.isArray(data.tts_engines) ? data.tts_engines : [];
+      engineCapabilities.llm_ready = Boolean(data.llm_ready);
+      engineCapabilities.llm_engine = data.llm_engine || "rule-fallback";
+      engineCapabilities.tools_registered = Array.isArray(data.tools_registered) ? data.tools_registered : [];
       engineCapabilities.active_languages = Array.isArray(data.active_languages)
         ? data.active_languages
         : ["en", "hi", "hinglish"];
@@ -411,12 +417,15 @@ export class VoiceRecognizer {
         const levelPct = Math.min(100, Math.max(8, Math.round(rms * 900)));
         const now = performance.now();
 
+        const isHindiExplicit = typeof lang === "string" && lang.toLowerCase().startsWith("hi");
         if (rms > 0.012) {
           heardSpeech = true;
           lastSpeechTs = now;
           if (typeof onInterim === "function" && !lastLivePreviewText) {
             onInterim({
-              text: "सुन रहा हूँ... बोलिए (पूरा होने पर रुकें या स्क्रीन छुएँ)",
+              text: isHindiExplicit
+                ? "सुन रहा हूँ... बोलिए (पूरा होने पर रुकें या स्क्रीन छुएँ)"
+                : "Hearing you... keep speaking (pause 3s or tap to send)",
               level: levelPct,
               heardSpeech: true,
             });
@@ -427,8 +436,8 @@ export class VoiceRecognizer {
           if (typeof onInterim === "function" && !lastLivePreviewText) {
             onInterim({
               text: heardSpeech
-                ? "सुन रहा हूँ... (भेजने के लिए रुकें या टैप करें)"
-                : "माइक चालू है — आराम से बोलिए...",
+                ? (isHindiExplicit ? "सुन रहा हूँ... (भेजने के लिए रुकें या टैप करें)" : "Hearing you... (pause or tap to send)")
+                : (isHindiExplicit ? "माइक चालू है — आराम से बोलिए..." : "Mic is open — speak slowly..."),
               level: levelPct,
               heardSpeech,
             });
@@ -507,7 +516,7 @@ export class VoiceRecognizer {
     this.recognition = rec;
     this.active = true;
 
-    rec.lang = !lang || lang === "auto" ? "hi-IN" : lang;
+    rec.lang = !lang || lang === "auto" ? "en-IN" : lang;
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 1;

@@ -13,14 +13,14 @@ A family caretaker sets up personal details once; the elder operates everything 
 
 ## One-Command Docker Startup (No API Keys Required)
 
-SaathiVoice starts cleanly with **zero `.env` file** and **zero secret keys**. By default, `docker compose up --build` downloads and bakes the open-source **Faster-Whisper (`small`, int8)** STT model and **Piper VITS** Hindi (`hi_IN-priyamvada-medium`) + English (`en_US-amy-medium`) TTS models into the image:
+SaathiVoice starts cleanly with **zero `.env` file** and **zero secret keys**. By default, `docker compose up --build` downloads and bakes the open-source **Faster-Whisper (`small`, int8)** STT model, **Piper VITS** Hindi + English TTS models, and **LangChain + Qwen2.5-1.5B-Instruct (`Q4_K_M` GGUF)** local LLM intent & tool router into the image:
 
 ```bash
 docker compose up --build
 ```
 
-Then open **[http://localhost:3000](http://localhost:3000)** (health check: `http://localhost:3000/api/health`). Demo Controls will show:
-`🟢 Local Neural Voice: faster-whisper-small + piper-hi, piper-en`
+Then open **[http://localhost:3000](http://localhost:3000)** (health check: `http://localhost:3000/api/health`, tool registry: `http://localhost:3000/api/tools`). Demo Controls will show:
+`🟢 Local Neural Stack: faster-whisper-small + piper-hi, piper-en + langchain+qwen2.5-1.5b-instruct`
 
 *(To disable automatic model download when running locally without Docker, set `SAATHIVOICE_AUTO_DOWNLOAD=0`; SaathiVoice automatically falls back to browser Web Speech API.)*
 

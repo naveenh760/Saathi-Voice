@@ -1,5 +1,5 @@
 const MODE_KEY = "saathivoice_mode";
-const DATA_KEY = "saathivoice_data_v3";
+const DATA_KEY = "saathivoice_data_v4";
 
 export function createDefaultData() {
   return {
