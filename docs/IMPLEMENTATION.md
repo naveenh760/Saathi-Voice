@@ -4,9 +4,9 @@
 
 ---
 
-## 1. High-Level Architecture
+## 1. High-Level System Overview
 
-The system runs a keyless local client–server stack in Docker on port `3000`, combining local **STT**, **LLM Tool Routing**, **TTS**, and **offline browser fallback**.
+The system runs a keyless local client–server stack in Docker on port `3000`, combining local **Speech-to-Text**, **AI Tool Orchestration**, **Text-to-Speech**, and **offline browser fallback**.
 
 ```mermaid
 flowchart LR
@@ -14,19 +14,19 @@ flowchart LR
     Capture["Mic Capture & 3s Silence Detector (Web Speech Fallback)"]
     Server["Local Python Server (:3000)"]
     STT["Faster-Whisper STT (Auto English/Hindi)"]
-    LLM["Qwen2.5-1.5B LLM Router (Rule Fallback Offline)"]
-    Tools["Modular Tool Registry & Mock Providers"]
-    TTS["Piper VITS TTS (0.85x Hindi & English)"]
-    State["Flow State Machine & localStorage Cache"]
+    AI["AI Orchestration Layer (LangChain + Qwen2.5-1.5B)"]
+    Tools["Tool Registry & Providers (Mocks + Vault + Clock)"]
+    TTS["Piper VITS TTS (0.85x English & Hindi)"]
+    State["Flow State & Offline Cache"]
 
     UI --> Capture
     Capture -- "Audio" --> Server
     Server --> STT
-    STT -- "Transcript + Language" --> LLM
-    State -- "Places, Contacts, Memory Vault" --> LLM
-    LLM -- "Tool Call" --> Tools
-    Tools -- "Tool Result" --> State
-    State -- "Localized Text" --> Server
+    STT -- "Transcript + Language" --> AI
+    State -- "Places, Contacts, Memory Vault" --> AI
+    AI -- "Selected Tool" --> Tools
+    Tools -- "Result" --> State
+    State -- "Spoken Reply" --> Server
     Server --> TTS
     TTS -- "Audio Reply" --> UI
 ```
@@ -36,7 +36,7 @@ flowchart LR
 ## 2. Sample Screens & User Modes
 
 ### Elder Mode (Default)
-- **Voice-First Interaction:** Zero navigation menus or typing required. Users tap to speak (`Tap & Speak` → `Listening...` → `Thinking...` → `Speaking...`), see a live confirmation of what was heard, and can trigger an immediate `SOS` alert without confirmation.
+- **Voice-First Interaction:** Zero navigation menus or typing required. Defaults to **English**, with automatic Hindi support when Hindi is spoken. Users tap to speak (`Tap & Speak` → `Listening...` → `Thinking...` → `Speaking...`), see a live confirmation of what was heard, and can trigger an immediate `SOS` alert without confirmation.
 - **Caretaker Lock:** Switching to Caretaker Hub requires a **3-second press-and-hold** on the `Caretaker` lock control followed by PIN `1234`.
 
 | Elder Home (`Tap & Speak`) | Live Transcript & Cab Confirmation | Instant Emergency SOS | Memory Vault Recall |
@@ -44,7 +44,7 @@ flowchart LR
 | ![Elder Mode Home](images/01-elder-home.png) | ![Cab Confirmation](images/02-cab-confirm.png) | ![Emergency SOS](images/03-sos-alert.png) | ![Memory Vault Recall](images/04-memory-recall.png) |
 
 ### Caretaker Hub & Demo Controls
-- **Caretaker Hub:** Provides editable setup for saved places, contacts (with relationship aliases and emergency flags), Memory Vault facts, active alarms/rides, and a real-time Activity Log persisted in `localStorage`.
+- **Caretaker Hub:** Provides editable setup for saved places, contacts (with relationship aliases and emergency flags), Memory Vault facts, active alarms/rides, and a real-time Activity Log.
 - **Demo Controls:** Available in a collapsible desktop panel and inside Caretaker Hub to simulate English, Hindi, and Hinglish flows plus `Noisy Input` and `Offline Mode` toggles.
 
 <p align="center">
@@ -53,30 +53,70 @@ flowchart LR
 
 ---
 
-## 3. Open-Weight LLM & Modular Tool Architecture
+## 3. AI Architecture & Tool Orchestration
 
-- **LangChain LCEL Intent & Tool Router:** Built with **LangChain** (`ChatPromptTemplate` → local open-weight **Qwen2.5-1.5B-Instruct** `Q4_K_M` GGUF → `JsonOutputParser` → Pydantic-validated `@tool` execution) grounded with Caretaker Hub context (`places`, `contacts`, `memoryVault`) to select one tool per utterance (`trigger_sos`, `book_cab`, `call_contact`, `recall_memory`, `memory_missing`, `set_alarm`, `unrecognized`).
-- **Deterministic Safety Guardrails:** Emergency phrases bypass LLM latency via a deterministic SOS fast-path; unstored objects (e.g., car keys, wallet) are blocked from false memory matches; hesitant name fragments downgrade confidence to ask a single `YES`/`NO` confirmation.
-- **Mock Tool Providers (Ready for Phase-2 Swap):** Each `@tool` delegates to an abstract provider interface (`LocationProvider`, `CabProvider`, `TelephonyProvider`, `SosDispatchProvider`, `AlarmProvider`, `MemoryVaultProvider`) with Phase-1 mock implementations, so Phase-2 production only swaps provider classes for real APIs (and can swap the LangChain model runnable in one line) without touching the UI.
-- **Offline Fallback:** When offline or if the LLM is unavailable, intent classification seamlessly falls back to the client-side semantic rule matcher.
+SaathiVoice uses a **LangChain**-orchestrated, open-weight local LLM (**Qwen2.5-1.5B-Instruct**) paired with deterministic safety guardrails and a modular tool-provider layer.
+
+### High-Level Orchestration Flow
+
+```mermaid
+flowchart TD
+    Input["Transcribed User Utterance + Caretaker Context"]
+    NoiseGate["1. Noise & Confidence Gate"]
+    FastSOS["2. Deterministic SOS Fast-Path"]
+    Pending["3. Pending Confirmation Check (YES/NO or 3-Choice)"]
+    LLM["4. LangChain + Qwen2.5-1.5B Tool Selection"]
+    Guard["5. Post-LLM Safety Guardrails (Hesitation & Unstored Object Check)"]
+    Exec["6. Tool Execution via Provider Abstraction"]
+    Offline["Offline Rule-Based Fallback"]
+
+    Input --> NoiseGate
+    NoiseGate -- "Valid Speech" --> FastSOS
+    FastSOS -- "Not Emergency" --> Pending
+    Pending -- "New Request (Online)" --> LLM
+    Pending -- "New Request (Offline)" --> Offline
+    LLM --> Guard
+    Guard --> Exec
+    Offline --> Exec
+```
+
+1. **Pre-Routing Safety & Context Gates:** Before invoking the LLM, the system checks audio confidence (handling noisy audio gently), evaluates a deterministic SOS fast-path so emergency phrases never wait on model inference, and resolves any active multi-turn prompt (`YES`/`NO` confirmation or 3-choice disambiguation).
+2. **Context-Grounded LLM Tool Selection:** For new online requests, the LangChain pipeline feeds the user's utterance alongside live Caretaker Hub context (saved places, contacts with family roles, and Memory Vault entries) and all tool descriptions to the warmed local **Qwen2.5-1.5B-Instruct** model. The model selects a single tool, extracts structured arguments, and assigns a confidence level (`high`, `medium`, or `low`).
+3. **Post-LLM Guardrails:** Deterministic checks verify that queries about unstored personal items (such as car keys or wallets) are never falsely matched to saved Memory Vault entries, and hesitant single-name fragments are downgraded to `medium` confidence so the app asks a clarifying `YES`/`NO` question.
+4. **Provider Abstraction & Execution:** Each tool executes through an interchangeable provider interface—using Phase-1 mock providers for real-world actions (GPS, cabs, calling, SMS SOS, alarms) and live local providers for Memory Vault, IST date/time, and general Q&A. In Phase 2, mock providers can be replaced with real service APIs without changing the AI router or frontend.
+5. **Offline Fallback:** When offline or if the local LLM is unavailable, orchestration falls back automatically to the client-side semantic rule matcher.
+
+### Registered Tools
+
+| Tool Name | Purpose | Backing Provider |
+| :--- | :--- | :--- |
+| `trigger_sos` | Immediately dispatches an emergency alert with current location to emergency contacts. | Mock GPS + Mock SOS Dispatch |
+| `book_cab` | Reads current location and prepares a ride quote to a saved destination (confirmed separately via `YES`/`NO`). | Mock GPS + Mock Cab |
+| `call_contact` | Resolves a contact by name or relationship role (`Son`, `Daughter`, `Doctor`) and places a call or asks confirmation if hesitant. | Mock Telephony |
+| `recall_memory` | Retrieves a verified personal fact from the Caretaker Memory Vault by matching entry ID. | Caretaker Vault |
+| `memory_missing` | Handles questions about private/personal items not saved in the Memory Vault without guessing, offering to call the caretaker. | Caretaker Vault |
+| `set_alarm` | Parses a spoken time and schedules a local reminder alarm. | Mock Alarm |
+| `get_current_datetime` | Answers real-time date, day of week, and IST time questions (e.g., *"What is today's date?"*). | System Clock (`Asia/Kolkata`) |
+| `answer_general_question` | Answers general knowledge, math, or everyday questions concisely in 1–2 sentences. | Local LLM Q&A |
+| `unrecognized` | Handles unclear or unrecognized speech by triggering 3-choice recovery and 2-failure human fallback. | None |
 
 ---
 
 ## 4. Voice, Language & Haptic Pipeline
 
 - **Speech Capture & 3-Second Patience:** Opening the mic plays a soft chime, triggers 1 haptic pulse, and monitors audio energy. After speech starts, it waits for **3 seconds of silence** before finalizing so slow or hesitant speakers are not cut off; users can also tap to send immediately. Progressive snapshots stream preview text while speaking.
-- **Speech Synthesis (`0.85x`):** Replies are generated locally by open-source **Piper VITS** neural models (Hindi Devanagari and Indian English) slowed to `0.85x` for elder comprehension, with Web Speech `speechSynthesis` as an offline fallback.
+- **Speech Synthesis (`0.85x`):** Replies are generated locally by open-source **Piper VITS** neural models (Indian English and Hindi) slowed to `0.85x` for elder comprehension, with Web Speech as an offline fallback.
 - **Haptics:** `1` pulse = mic open, `2` pulses = action confirmed, `3` pulses = error, noise retry, or SOS.
-- **Extensible Language Design:** The current demo ships with **English**, **Hindi**, and **Hinglish** active end-to-end. A modular language registry separates voice models, NLU detectors, and localized response packs so regional languages (Kannada, Tamil, Marathi, Telugu) can be plugged in without architectural changes.
+- **Extensible Language Design:** Defaults to **English**, with **Hindi** and **Hinglish** supported end-to-end. A modular language registry separates voice models, detectors, and localized response packs so regional languages (Kannada, Tamil, Marathi, Telugu) can be plugged in without architectural changes.
 
 ---
 
 ## 5. API Endpoints & Deployment
 
-- **`GET /api/health` (and `/health`):** Reports readiness for STT (`faster-whisper-small`), TTS (`piper-hi`, `piper-en`), LLM (`qwen2.5-1.5b-instruct-q4_k_m`), registered tools, and active/planned languages.
-- **`GET /api/tools`:** Lists all registered tool schemas and the active provider implementation bound to each capability.
-- **`POST /api/agent/route`:** Accepts `{ utterance, lang, context }`, runs the open-weight LLM tool router + safety guardrails, executes the bound tool provider, and returns the resolved intent and tool output.
-- **`POST /api/tools/cab/confirm`:** Executes the `CabProvider` ride-booking step once the user confirms `YES`.
+- **`GET /api/health` (and `/health`):** Reports readiness for STT, TTS, and LLM engines, registered tools, and active/planned languages.
+- **`GET /api/tools`:** Lists all 9 registered tool definitions and their bound providers.
+- **`POST /api/agent/route`:** Accepts the spoken utterance, language, and Caretaker context; runs the AI orchestration pipeline and returns the resolved intent and tool result.
+- **`POST /api/tools/cab/confirm`:** Executes the cab-booking provider step once the user confirms `YES`.
 - **`POST /api/stt`:** Accepts recorded audio (`WebM`, `WAV`, `Ogg`, `MP4`) and an optional language hint; runs Faster-Whisper (`small`, `int8`) with VAD and returns the transcript, detected language, and confidence score.
-- **`POST /api/tts`:** Accepts text, target language, and playback speed (`0.85`); returns synthesized `audio/wav` audio or `503` if local models are unavailable so the client falls back cleanly.
-- **Containerized Startup:** Packaged with Docker Compose on port `3000` with zero API keys or `.env` files required, downloading the open-source Whisper, Piper, and Qwen2.5-1.5B models automatically during image build.
+- **`POST /api/tts`:** Accepts text, target language, and playback speed (`0.85`); returns synthesized `WAV` audio or `503` if local models are unavailable so the client falls back cleanly.
+- **Containerized Startup:** Packaged with Docker Compose on port `3000` (`Asia/Kolkata` timezone) with zero API keys or `.env` files required, downloading the open-source Whisper, Piper, and Qwen2.5-1.5B models automatically during image build.
