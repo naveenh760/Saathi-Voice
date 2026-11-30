@@ -14,8 +14,9 @@ import tempfile
 import threading
 import wave
 
-ROOT_DIR = Path(__file__).resolve().parent
-MODELS_DIR = Path(os.environ.get("SAATHIVOICE_MODELS_DIR", ROOT_DIR / "models"))
+from setup_models import get_models_dir
+
+MODELS_DIR = get_models_dir()
 
 try:
     from piper import PiperVoice, SynthesisConfig

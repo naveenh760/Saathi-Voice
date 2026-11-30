@@ -7,7 +7,48 @@
 1. **Non-mobile-savvy elders (60+)** who struggle with multi-step menus and English typing.
 2. **Elders with Alzheimer's / dementia and blind or visually impaired users** who cannot rely on visual navigation or interface memory.
 
-A family caretaker sets up personal details once; the elder operates everything by tapping anywhere on the center canvas and speaking naturally in **English** or **Hindi** (including natural Hinglish code-mixing). The voice architecture is modular and **extensible to additional Indian languages** (Kannada, Tamil, Marathi, Telugu) via `LANGUAGE_REGISTRY` in [voice_engine.py](voice_engine.py) and [js/i18n.js](js/i18n.js).
+A family caretaker sets up personal details once; the elder operates everything by tapping anywhere on the center canvas and speaking naturally in **English** or **Hindi** (including natural Hinglish code-mixing). The voice architecture is modular and **extensible to additional Indian languages** (Kannada, Tamil, Marathi, Telugu) via `LANGUAGE_REGISTRY` in [backend/voice_engine.py](backend/voice_engine.py) and [frontend/js/i18n.js](frontend/js/i18n.js).
+
+---
+
+## Project Structure (Clean Frontend / Backend Separation)
+
+The codebase is cleanly split into a static SPA (`frontend/`) and a standalone Python API (`backend/`), while still launching via a single `docker compose up --build` command on port `3000`:
+
+```text
+SaathiVoice/
+├── frontend/                   # Pure static SPA (deployable standalone to CDN / Vercel / Netlify / Capacitor)
+│   ├── index.html              # Mobile-first Elder Mode & Caretaker Hub UI
+│   ├── config.js               # Runtime API_BASE_URL override ("" = same-origin; set backend URL when split)
+│   ├── css/styles.css
+│   └── js/
+│       ├── api.js              # Centralized apiUrl() resolver for all backend API calls
+│       ├── app.js              # Voice flow state machine & Caretaker Hub
+│       ├── speech.js           # Mic capture (2s silence VAD), /api/stt, /api/tts & Web Speech fallback
+│       ├── nlu.js              # Offline deterministic fallback router
+│       ├── i18n.js             # Localized UI & TTS prompt packs
+│       └── store.js            # Caretaker Hub localStorage persistence
+│
+├── backend/                    # Standalone Python API service (STT, TTS, LLM Agent, Tools, Model Manager)
+│   ├── Dockerfile              # Standalone API-only container image (SAATHIVOICE_SERVE_FRONTEND=0 + CORS)
+│   ├── server.py               # HTTP API server (+ CORS & optional static frontend serving)
+│   ├── llm_router.py           # LangChain + Qwen2.5-1.5B / Sarvam-105B tool-calling router
+│   ├── voice_engine.py         # Faster-Whisper + Piper VITS / Sarvam Saaras v4 & Bulbul v4-Flash
+│   ├── setup_models.py         # On-demand open-source model downloader (~1.7 GB) with progress tracking
+│   ├── requirements.txt        # Local AI dependencies
+│   ├── requirements-cloud.txt  # Sarvam cloud SDK dependencies
+│   └── tools/
+│       ├── registry.py         # 8 orthogonal @tool definitions & executor
+│       └── providers.py        # Memory Wall, Live Web Search, Clock & Phase-1 mocks
+│
+├── docs/                       # Implementation design & production roadmap
+├── Dockerfile                  # Unified single-command deployment (backend API + static frontend on :3000)
+└── docker-compose.yml          # Single-command startup with persistent model volume
+```
+
+### Deploying Frontend & Backend Separately Later
+- **Frontend (`frontend/`):** Zero build step — host on any static host/CDN (Vercel, Netlify, S3, Nginx) and set `API_BASE_URL` in [frontend/config.js](frontend/config.js) (or pass `?api=https://your-api-host`).
+- **Backend (`backend/`):** Build directly from [backend/Dockerfile](backend/Dockerfile) (`SAATHIVOICE_SERVE_FRONTEND=0`, CORS enabled via `SAATHIVOICE_CORS_ORIGINS`).
 
 ---
 
@@ -54,12 +95,12 @@ Then open **[http://localhost:3000](http://localhost:3000)** (health check: `htt
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-pip install -r requirements-cloud.txt   # Required for Sarvam Cloud API mode
-python server.py
+pip install -r backend/requirements.txt
+pip install -r backend/requirements-cloud.txt   # Required for Sarvam Cloud API mode
+python backend/server.py
 ```
 
-Configure `.env` (`cp .env.example .env` and set `SARVAM_API_KEY`) for Cloud mode, or click **Settings → Download Local Models** in the web UI (or run `python setup_models.py`) to download the offline models.
+Configure `.env` (`cp .env.example .env` and set `SARVAM_API_KEY`) for Cloud mode, or click **Settings → Download Local Models** in the web UI (or run `python backend/setup_models.py`) to download the offline models.
 
 Open **[http://localhost:3000](http://localhost:3000)**.
 
@@ -89,7 +130,7 @@ Pre-loaded with editable personal context:
 
 ### 4. Extensible Language Architecture
 - **Active in Demo:** English (`en`), Hindi (`hi`), and Hinglish (`hinglish`).
-- **Extensible Registry:** New languages plug into `LANGUAGE_REGISTRY` ([voice_engine.py](voice_engine.py)), `PIPER_VOICES` ([setup_models.py](setup_models.py)), `LANGUAGE_PACKS` ([js/i18n.js](js/i18n.js)), and `LANGUAGE_DETECTORS` ([js/nlu.js](js/nlu.js)). Planned additions (Kannada, Tamil, Marathi, Telugu) are surfaced directly in the app's language status indicator.
+- **Extensible Registry:** New languages plug into `LANGUAGE_REGISTRY` ([backend/voice_engine.py](backend/voice_engine.py)), `PIPER_VOICES` ([backend/setup_models.py](backend/setup_models.py)), `LANGUAGE_PACKS` ([frontend/js/i18n.js](frontend/js/i18n.js)), and `LANGUAGE_DETECTORS` ([frontend/js/nlu.js](frontend/js/nlu.js)). Planned additions (Kannada, Tamil, Marathi, Telugu) are surfaced directly in the app's language status indicator.
 
 ---
 

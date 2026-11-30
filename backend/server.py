@@ -16,10 +16,19 @@ import sys
 import threading
 import time
 
-ROOT_DIR = Path(__file__).resolve().parent
+BACKEND_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BACKEND_DIR.parent if (BACKEND_DIR.parent / "frontend").exists() else BACKEND_DIR
+FRONTEND_DIR = Path(os.environ.get("SAATHIVOICE_FRONTEND_DIR", PROJECT_ROOT / "frontend"))
+SERVE_FRONTEND = os.environ.get("SAATHIVOICE_SERVE_FRONTEND", "1") == "1" and FRONTEND_DIR.exists()
+
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
 try:
     from dotenv import load_dotenv
-    load_dotenv(ROOT_DIR / ".env")
+    for env_path in (PROJECT_ROOT / ".env", BACKEND_DIR / ".env"):
+        if env_path.exists():
+            load_dotenv(env_path)
 except ImportError:
     pass
 
@@ -50,11 +59,21 @@ def _set_download_state(**kwargs):
 
 class SaathiHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(ROOT_DIR), **kwargs)
+        serve_dir = FRONTEND_DIR if SERVE_FRONTEND else BACKEND_DIR
+        super().__init__(*args, directory=str(serve_dir), **kwargs)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        cors_origin = os.environ.get("SAATHIVOICE_CORS_ORIGINS", "*").strip()
+        if cors_origin:
+            self.send_header("Access-Control-Allow-Origin", cors_origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Lang-Hint, X-AI-Mode, X-Keyterms")
         super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.end_headers()
 
     def _send_json(self, status: int, payload: dict):
         body = json.dumps(payload).encode("utf-8")
@@ -75,6 +94,7 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                     "app": "SaathiVoice",
                     "mode": "keyless-local",
                     "warmed": _MODELS_WARMED.is_set(),
+                    "serving_frontend": SERVE_FRONTEND,
                     "local_models_ready": local_models_installed(MODELS_DIR),
                     "local_download": _get_download_state(),
                     "cloud_ready": bool(caps.get("cloud_speech_ready") and llm_caps.get("cloud_llm_ready")),
@@ -102,6 +122,13 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                     },
                 },
             )
+            return
+
+        if not SERVE_FRONTEND:
+            if self.path == "/":
+                self._send_json(200, {"service": "SaathiVoice API", "status": "ok", "health": "/api/health"})
+                return
+            self._send_json(404, {"error": "API-only backend mode (static frontend disabled)"})
             return
 
         if self.path == "/":

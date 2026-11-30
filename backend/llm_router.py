@@ -14,10 +14,10 @@ from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
+from setup_models import get_models_dir
 from tools.registry import REGISTERED_TOOLS, TOOL_SCHEMAS, ToolExecutor
 
-ROOT_DIR = Path(__file__).resolve().parent
-MODELS_DIR = Path(os.environ.get("SAATHIVOICE_MODELS_DIR", ROOT_DIR / "models"))
+MODELS_DIR = get_models_dir()
 DEFAULT_LLM_FILENAME = os.environ.get("SAATHIVOICE_LLM_FILE", "qwen2.5-1.5b-instruct-q4_k_m.gguf")
 
 try:

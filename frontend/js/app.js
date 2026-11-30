@@ -1,3 +1,4 @@
+import { apiUrl } from "./api.js";
 import {
   addActivityLog,
   getEmergencyContacts,
@@ -511,7 +512,7 @@ async function routeWithLlmAgent(utterance, lang) {
   state.routeController = controller;
   try {
     const timer = setTimeout(() => controller.abort(), 60000);
-    const res = await fetch("/api/agent/route", {
+    const res = await fetch(apiUrl("/api/agent/route"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -763,7 +764,7 @@ async function confirmCabBooking(place, lang) {
 
   if (!state.offlineMode) {
     try {
-      const res = await fetch("/api/tools/cab/confirm", {
+      const res = await fetch(apiUrl("/api/tools/cab/confirm"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ place, contact: primary }),
@@ -2122,7 +2123,7 @@ function init() {
     e.stopPropagation();
     localDownloadAutoSwitch = true;
     try {
-      const res = await fetch("/api/models/download", { method: "POST" });
+      const res = await fetch(apiUrl("/api/models/download"), { method: "POST" });
       if (res.ok) {
         const json = await res.json();
         if (json?.local_download) {

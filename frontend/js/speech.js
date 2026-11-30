@@ -1,3 +1,4 @@
+import { apiUrl } from "./api.js";
 import { TTS_LANG_MAP, normalizeLang } from "./i18n.js";
 
 let audioCtx = null;
@@ -29,7 +30,7 @@ export const engineCapabilities = {
 
 export async function refreshEngineCapabilities() {
   try {
-    const res = await fetch("/api/health", { cache: "no-store" });
+    const res = await fetch(apiUrl("/api/health"), { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
       engineCapabilities.stt_ready = Boolean(data.stt_ready);
@@ -169,7 +170,7 @@ export async function speakText(text, langInput = "hi", { offline = false, aiMod
       const fetchTimer = setTimeout(() => controller.abort(), 15000);
       // 0.94x preserves warm natural cadence for English high-quality VITS while keeping Hindi slightly unhurried (0.88x)
       const ttsSpeed = norm === "en" ? 0.94 : 0.88;
-      const res = await fetch("/api/tts", {
+      const res = await fetch(apiUrl("/api/tts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: clean, lang: norm, speed: ttsSpeed, mode: aiMode }),
@@ -483,7 +484,7 @@ export class VoiceRecognizer {
           if (Array.isArray(keyterms) && keyterms.length) {
             headers["X-Keyterms"] = keyterms.slice(0, 30).join(", ");
           }
-          const res = await fetch("/api/stt", {
+          const res = await fetch(apiUrl("/api/stt"), {
             method: "POST",
             headers,
             body: blob,

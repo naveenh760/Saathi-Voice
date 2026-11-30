@@ -11,7 +11,8 @@ from pathlib import Path
 import tarfile
 import urllib.request
 
-ROOT = Path(__file__).resolve().parent
+BACKEND_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BACKEND_DIR.parent if (BACKEND_DIR.parent / "frontend").exists() else BACKEND_DIR
 
 PIPER_VOICES = {
     "hi": {
@@ -31,7 +32,7 @@ LLM_SPEC = {
 
 
 def get_models_dir() -> Path:
-    return Path(os.environ.get("SAATHIVOICE_MODELS_DIR", ROOT / "models"))
+    return Path(os.environ.get("SAATHIVOICE_MODELS_DIR", PROJECT_ROOT / "models"))
 
 
 def local_models_installed(models_dir: Path = None) -> bool:
