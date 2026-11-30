@@ -20,6 +20,10 @@ RUN CMAKE_ARGS="-DGGML_NATIVE=ON" pip install --no-cache-dir --no-binary llama-c
 COPY setup_models.py /app/setup_models.py
 RUN python setup_models.py
 
+# Install optional cloud SDK dependencies after heavy model cache layer
+COPY requirements-cloud.txt /app/requirements-cloud.txt
+RUN pip install --no-cache-dir -r requirements-cloud.txt
+
 ENV TZ=Asia/Kolkata
 COPY . /app
 

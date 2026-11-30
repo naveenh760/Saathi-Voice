@@ -43,6 +43,7 @@ const state = {
   offlineMode: typeof navigator !== "undefined" ? !navigator.onLine : false,
   pinEntry: "",
   activeFlowCard: null,
+  routeController: null,
 };
 
 const recognizer = new VoiceRecognizer();
@@ -60,6 +61,14 @@ const el = {
   voiceOrbIcon: document.getElementById("voiceOrbIcon"),
   voiceStateText: document.getElementById("voiceStateText"),
   voiceSubText: document.getElementById("voiceSubText"),
+  thinkingProgressWrap: document.getElementById("thinkingProgressWrap"),
+  stepCaptured: document.getElementById("stepCaptured"),
+  stepThinking: document.getElementById("stepThinking"),
+  stepAnswer: document.getElementById("stepAnswer"),
+  thinkingElapsedText: document.getElementById("thinkingElapsedText"),
+  thinkingActionsBar: document.getElementById("thinkingActionsBar"),
+  cancelThinkingBtn: document.getElementById("cancelThinkingBtn"),
+  retryThinkingBtn: document.getElementById("retryThinkingBtn"),
   transcriptBox: document.getElementById("transcriptBox"),
   transcriptText: document.getElementById("transcriptText"),
   replyBox: document.getElementById("replyBox"),
@@ -90,6 +99,16 @@ const el = {
   addContactBtn: document.getElementById("addContactBtn"),
   memoryList: document.getElementById("memoryList"),
   addMemoryBtn: document.getElementById("addMemoryBtn"),
+  saveProfileBtn: document.getElementById("saveProfileBtn"),
+  profileSaveStatus: document.getElementById("profileSaveStatus"),
+  saveMemoryBtn: document.getElementById("saveMemoryBtn"),
+  memorySaveStatus: document.getElementById("memorySaveStatus"),
+  aiModeLocalCard: document.getElementById("aiModeLocalCard"),
+  aiModeLocalRadio: document.getElementById("aiModeLocalRadio"),
+  aiModeCloudCard: document.getElementById("aiModeCloudCard"),
+  aiModeCloudRadio: document.getElementById("aiModeCloudRadio"),
+  aiModeCloudBadge: document.getElementById("aiModeCloudBadge"),
+  cloudShowcaseNotice: document.getElementById("cloudShowcaseNotice"),
   activeItemsList: document.getElementById("activeItemsList"),
   activityLogList: document.getElementById("activityLogList"),
   clearLogsBtn: document.getElementById("clearLogsBtn"),
@@ -118,6 +137,10 @@ function showHapticPulse(pulses) {
 
 function vibrate(pulses) {
   triggerVibration(pulses, showHapticPulse);
+}
+
+function getPreferredLang() {
+  return normalizeLang(state.data.asrLang || "en-IN");
 }
 
 function updateTopBadges() {
@@ -153,10 +176,58 @@ function updateLiveTranscriptBar({ visible, tag = "", text = "", level = null } 
   }
 }
 
-function setVoicePhase(phase, { stateLabel, subLabel, transcript, reply, preserveReply = false } = {}) {
+let thinkingTimer = null;
+let thinkingStartedAt = 0;
+
+function stopThinkingTicker() {
+  if (thinkingTimer) {
+    clearInterval(thinkingTimer);
+    thinkingTimer = null;
+  }
+  if (el.thinkingProgressWrap) {
+    el.thinkingProgressWrap.classList.add("hidden");
+  }
+  if (el.thinkingActionsBar) {
+    el.thinkingActionsBar.classList.add("hidden");
+  }
+}
+
+function startThinkingTicker(subMsg) {
+  stopThinkingTicker();
+  thinkingStartedAt = performance.now();
+  const msg = getMessages(state.lastLang);
+  if (el.stepCaptured) el.stepCaptured.textContent = `✓ ${msg.stepCaptured}`;
+  if (el.stepThinking) el.stepThinking.textContent = `● ${msg.stepThinking}...`;
+  if (el.stepAnswer) el.stepAnswer.textContent = `○ ${msg.stepAnswer}`;
+  if (el.thinkingProgressWrap) {
+    el.thinkingProgressWrap.classList.remove("hidden");
+  }
+  if (el.thinkingActionsBar) {
+    el.thinkingActionsBar.classList.remove("hidden");
+  }
+  const updateElapsed = () => {
+    if (!el.thinkingElapsedText) return;
+    const secs = ((performance.now() - thinkingStartedAt) / 1000).toFixed(1);
+    const baseText = subMsg || msg.thinkingSub;
+    el.thinkingElapsedText.textContent =
+      Number(secs) >= 3.0 ? `${baseText} (${secs}s • almost ready...)` : `${baseText} (${secs}s)`;
+  };
+  updateElapsed();
+  thinkingTimer = setInterval(updateElapsed, 200);
+}
+
+function setVoicePhase(phase, { stateLabel, subLabel, transcript, reply, preserveReply = false, keepTranscriptBar = false } = {}) {
   state.voicePhase = phase;
   el.voiceCanvasBtn.classList.remove("state-idle", "state-listening", "state-thinking", "state-speaking", "state-error");
   el.voiceCanvasBtn.classList.add(`state-${phase}`);
+
+  if (phase !== "thinking") {
+    stopThinkingTicker();
+  }
+  if (phase === "idle" && !state.pendingPrompt) {
+    state.lastLang = getPreferredLang();
+    updateTopBadges();
+  }
 
   const msg = getMessages(state.lastLang);
   const icons = {
@@ -176,7 +247,8 @@ function setVoicePhase(phase, { stateLabel, subLabel, transcript, reply, preserv
     el.voiceSubText.textContent = subLabel || msg.listeningSub;
   } else if (phase === "thinking") {
     el.voiceStateText.textContent = stateLabel || msg.thinking;
-    el.voiceSubText.textContent = subLabel || "";
+    el.voiceSubText.textContent = subLabel || msg.thinkingSub;
+    startThinkingTicker(subLabel || msg.thinkingSub);
   } else if (phase === "speaking") {
     el.voiceStateText.textContent = stateLabel || msg.speaking;
     el.voiceSubText.textContent = subLabel || "";
@@ -186,21 +258,30 @@ function setVoicePhase(phase, { stateLabel, subLabel, transcript, reply, preserv
   }
 
   if (transcript) {
-    el.transcriptText.textContent = `"${transcript}"`;
+    const cleanPrompt = `"${transcript}"`;
+    el.transcriptText.textContent = `${msg.youAskedLabel}: ${cleanPrompt}`;
     el.transcriptBox.classList.remove("hidden");
-    const heardLabel = state.lastLang === "hi" ? "🗣️ आपने कहा" : "🗣️ You said";
     updateLiveTranscriptBar({
       visible: true,
-      tag: `${heardLabel} (${state.lastLang.toUpperCase()})`,
-      text: `"${transcript}"`,
+      tag: `${msg.youAskedLabel} (${state.lastLang.toUpperCase()})`,
+      text: cleanPrompt,
       level: null,
     });
   } else if (phase === "listening") {
+    el.transcriptBox.classList.add("hidden");
     updateLiveTranscriptBar({
       visible: true,
       tag: "🎙️ Listening",
       text: state.lastLang === "hi" ? "बोलिए — सुन रहा हूँ..." : "Speak now — listening...",
       level: 10,
+    });
+  } else if (phase === "thinking" && !keepTranscriptBar) {
+    el.transcriptBox.classList.add("hidden");
+    updateLiveTranscriptBar({
+      visible: true,
+      tag: "💭 Thinking",
+      text: subLabel || msg.capturingSub,
+      level: null,
     });
   } else if (phase === "idle") {
     el.transcriptBox.classList.add("hidden");
@@ -212,7 +293,7 @@ function setVoicePhase(phase, { stateLabel, subLabel, transcript, reply, preserv
   if (reply) {
     el.replyText.textContent = reply;
     el.replyBox.classList.remove("hidden");
-  } else if (!preserveReply && (phase === "idle" || phase === "listening")) {
+  } else if (!preserveReply && (phase === "idle" || phase === "listening" || phase === "thinking")) {
     el.replyBox.classList.add("hidden");
   }
 }
@@ -229,12 +310,27 @@ function renderFlowOverlay(html, extraClass = "") {
   el.flowOverlay.innerHTML = html;
 }
 
+function getActiveAiMode() {
+  if (!state.offlineMode && state.data.aiHostingMode === "cloud" && engineCapabilities.cloud_ready) {
+    return "cloud";
+  }
+  return "local";
+}
+
+function getSttKeyterms() {
+  const terms = [state.data.elderName];
+  (state.data.contacts || []).forEach((c) => terms.push(c.name, c.role));
+  (state.data.places || []).forEach((p) => terms.push(p.label, p.shortName));
+  (state.data.memoryVault || []).forEach((m) => terms.push(m.title));
+  return [...new Set(terms.map((t) => (t || "").trim()).filter(Boolean))];
+}
+
 async function speakAndFinish(text, lang, { reopenMicAfter = false, keepOverlay = false, ttsText = null } = {}) {
   const token = ++state.flowToken;
   state.lastLang = normalizeLang(lang);
   updateTopBadges();
   setVoicePhase("speaking", { reply: text, subLabel: "" });
-  await speakText(ttsText || text, state.lastLang, { offline: state.offlineMode });
+  await speakText(ttsText || text, state.lastLang, { offline: state.offlineMode, aiMode: getActiveAiMode() });
 
   if (token !== state.flowToken) return;
 
@@ -257,6 +353,8 @@ function openMic({ keepPending = false, keepOverlay = false, fromNoise = false }
   stopSpeaking();
   if (!keepPending) {
     state.pendingPrompt = null;
+    state.lastLang = getPreferredLang();
+    updateTopBadges();
   }
   if (!keepOverlay) {
     clearFlowOverlay();
@@ -280,8 +378,10 @@ function openMic({ keepPending = false, keepOverlay = false, fromNoise = false }
   }
 
   recognizer.listen({
-    lang: state.data.asrLang || "auto",
+    lang: state.data.asrLang || "en-IN",
     offline: state.offlineMode,
+    aiMode: getActiveAiMode(),
+    keyterms: getSttKeyterms(),
     onInterim: (interim) => {
       const text = typeof interim === "string" ? interim : interim?.text || "";
       const level = typeof interim === "object" && typeof interim?.level === "number" ? interim.level : 25;
@@ -296,6 +396,14 @@ function openMic({ keepPending = false, keepOverlay = false, fromNoise = false }
           level,
         });
       }
+    },
+    onTranscribing: ({ previewText } = {}) => {
+      const msg = getMessages(state.lastLang);
+      playChime("thinking");
+      setVoicePhase("thinking", {
+        subLabel: msg.capturingSub,
+        transcript: previewText || "",
+      });
     },
     onResult: ({ transcript, confidence, detectedLang }) => {
       state.noiseRetries = 0;
@@ -358,21 +466,55 @@ async function handleNoiseRecovery(lang) {
   });
 }
 
+function cancelInFlightInteraction({ reopenMic = false } = {}) {
+  state.flowToken += 1;
+  recognizer.stop();
+  if (state.routeController) {
+    try {
+      state.routeController.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    state.routeController = null;
+  }
+  stopSpeaking();
+  stopThinkingTicker();
+  clearFlowOverlay();
+  state.pendingPrompt = null;
+  if (reopenMic) {
+    openMic();
+  } else {
+    setVoicePhase("idle", { subLabel: "Stopped — tap to ask a fresh question" });
+  }
+}
+
 async function routeWithLlmAgent(utterance, lang) {
   if (state.offlineMode || !engineCapabilities.llm_ready) return null;
+  if (state.routeController) {
+    try {
+      state.routeController.abort();
+    } catch {
+      // Ignore
+    }
+  }
+  const controller = new AbortController();
+  state.routeController = controller;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 40000);
+    const timer = setTimeout(() => controller.abort(), 60000);
     const res = await fetch("/api/agent/route", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         utterance,
         lang,
+        mode: getActiveAiMode(),
         context: {
+          elderName: state.data.elderName,
           places: state.data.places,
           contacts: state.data.contacts,
           memoryVault: state.data.memoryVault,
+          alarms: state.data.alarms,
+          activeCab: state.data.activeCab,
           offline: state.offlineMode,
         },
       }),
@@ -383,10 +525,15 @@ async function routeWithLlmAgent(utterance, lang) {
     return await res.json();
   } catch {
     return null;
+  } finally {
+    if (state.routeController === controller) {
+      state.routeController = null;
+    }
   }
 }
 
 async function handleUtterance(rawText, { asrConfidence = 0.92, hintLang = null } = {}) {
+  const flowToken = ++state.flowToken;
   recognizer.stop();
   if (state.mode !== "elder") {
     switchMode("elder");
@@ -395,30 +542,26 @@ async function handleUtterance(rawText, { asrConfidence = 0.92, hintLang = null 
   const detectedLang = detectLanguage(rawText, state.data.asrLang, hintLang);
   state.lastLang = detectedLang;
 
-  setVoicePhase("thinking", { transcript: rawText });
+  playChime("thinking");
+  setVoicePhase("thinking", { transcript: rawText, subLabel: getMessages(detectedLang).thinkingSub });
+  // Yield one paint frame so the captured question and Thinking progress bar appear immediately
+  await new Promise((r) => requestAnimationFrame(r));
+  if (flowToken !== state.flowToken) return;
 
   if (state.noisyMode || asrConfidence < 0.45) {
     await handleNoiseRecovery(detectedLang);
     return;
   }
 
-  // Handle SOS fast-path and pending multi-turn prompt first
-  const ruleResult = classifyIntent(rawText, state.data, { asrConfidence, hintLang });
-  if (ruleResult.intent === "SOS") {
-    state.pendingPrompt = null;
-    state.consecutiveFailures = 0;
-    await executeSosFlow(detectedLang, rawText);
-    return;
-  }
-
   if (state.pendingPrompt) {
     const handled = await handlePendingResponse(rawText, detectedLang);
-    if (handled) return;
+    if (handled || flowToken !== state.flowToken) return;
   }
 
-  // Prefer open-weight LLM tool-calling router when online & ready; fall back to rule NLU offline
+  // Always let the LLM agent route first when online & ready; fall back to rule NLU only offline/unavailable
   const llmResult = await routeWithLlmAgent(rawText, detectedLang);
-  const result = llmResult || ruleResult;
+  if (flowToken !== state.flowToken) return;
+  const result = llmResult || classifyIntent(rawText, state.data, { asrConfidence, hintLang });
 
   if (llmResult?.tool_call) {
     addActivityLog(state.data, {
@@ -432,6 +575,13 @@ async function handleUtterance(rawText, { asrConfidence = 0.92, hintLang = null 
 
   if (result.intent === "NOISE") {
     await handleNoiseRecovery(detectedLang);
+    return;
+  }
+
+  if (result.intent === "SOS") {
+    state.pendingPrompt = null;
+    state.consecutiveFailures = 0;
+    await executeSosFlow(detectedLang, rawText);
     return;
   }
 
@@ -800,7 +950,9 @@ async function executeGeneralAnswerFlow(title, answer, lang, rawText) {
   renderFlowOverlay(`
     <div class="flow-header">
       <span class="flow-badge">💬 ${escapeHtml(title)}</span>
+      <div class="qa-question-quote">${escapeHtml(msg.youAskedLabel)}: "${escapeHtml(rawText)}"</div>
       <div class="flow-memory-answer">${escapeHtml(displayAnswer)}</div>
+      <div id="qaAudioStatus" class="qa-audio-status">${escapeHtml(msg.speakingBadge)}</div>
     </div>
     <div class="yesno-split" style="flex:0; min-height: 92px;">
       <button type="button" class="giant-btn giant-btn--primary" id="repeatQaBtn">🔊 ${msg.repeatLabel}</button>
@@ -808,8 +960,11 @@ async function executeGeneralAnswerFlow(title, answer, lang, rawText) {
     </div>
   `);
 
-  document.getElementById("repeatQaBtn")?.addEventListener("click", () => {
-    speakAndFinish(displayAnswer, lang, { keepOverlay: true });
+  document.getElementById("repeatQaBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("qaAudioStatus");
+    if (statusEl) statusEl.textContent = msg.speakingBadge;
+    await speakAndFinish(displayAnswer, lang, { keepOverlay: true });
+    if (statusEl) statusEl.textContent = msg.answeredBadge;
   });
   document.getElementById("doneQaBtn")?.addEventListener("click", () => {
     stopSpeaking();
@@ -826,6 +981,8 @@ async function executeGeneralAnswerFlow(title, answer, lang, rawText) {
   renderLogs();
 
   await speakAndFinish(displayAnswer, lang, { keepOverlay: true });
+  const statusEl = document.getElementById("qaAudioStatus");
+  if (statusEl) statusEl.textContent = msg.answeredBadge;
 }
 
 // ==================== FLOW 4: MEMORY VAULT RECALL ====================
@@ -842,8 +999,8 @@ async function executeMemoryRecallFlow(memoryItem, lang, rawText) {
 
   renderFlowOverlay(`
     <div class="flow-header">
-      <span class="flow-badge">🧠 ${memoryItem.title}</span>
-      <div class="flow-memory-answer">${localized}</div>
+      <span class="flow-badge">🧠 ${escapeHtml(memoryItem.title)}</span>
+      <div class="flow-memory-answer">${escapeHtml(localized)}</div>
     </div>
     <div class="yesno-split" style="flex:0; min-height: 92px;">
       <button type="button" class="giant-btn giant-btn--primary" id="repeatMemoryBtn">🔊 ${msg.repeatLabel}</button>
@@ -1178,6 +1335,9 @@ function switchMode(mode) {
   if (isCaretaker) {
     renderCaretakerHub();
   } else {
+    if (!state.pendingPrompt && !state.activeFlowCard) {
+      state.lastLang = getPreferredLang();
+    }
     updateTopBadges();
     if (!state.activeFlowCard) {
       setVoicePhase("idle");
@@ -1187,7 +1347,7 @@ function switchMode(mode) {
 
 function renderCaretakerHub() {
   el.elderNameInput.value = state.data.elderName || "";
-  el.asrLangSelect.value = state.data.asrLang || "auto";
+  el.asrLangSelect.value = state.data.asrLang || "en-IN";
   renderPlaces();
   renderContacts();
   renderMemoryList();
@@ -1214,10 +1374,12 @@ function renderPlaces() {
     card.querySelector(".place-label").addEventListener("input", (e) => {
       place.label = e.target.value;
       saveData(state.data);
+      refreshAllDemoControls();
     });
     card.querySelector(".place-short").addEventListener("input", (e) => {
       place.shortName = e.target.value;
       saveData(state.data);
+      refreshAllDemoControls();
     });
     card.querySelector(".place-address").addEventListener("input", (e) => {
       place.address = e.target.value;
@@ -1230,6 +1392,22 @@ function renderPlaces() {
     });
     el.placesList.appendChild(card);
   });
+  refreshAllDemoControls();
+}
+
+function syncContactAliases(contact) {
+  const tokens = [
+    ...(contact.role || "").toLowerCase().split(/\s+/),
+    ...(contact.name || "").toLowerCase().split(/\s+/),
+  ]
+    .map((s) => s.replace(/[^a-z0-9\u0900-\u097f]/g, ""))
+    .filter(Boolean);
+  const roleLower = (contact.role || "").trim().toLowerCase();
+  if (roleLower === "son") tokens.push("beta", "bete", "son");
+  else if (roleLower === "daughter") tokens.push("beti", "daughter");
+  else if (roleLower === "father" || roleLower === "dad") tokens.push("papa", "dad", "father", "pitaji");
+  else if (roleLower === "mother" || roleLower === "mom") tokens.push("mummy", "mom", "mother", "maa");
+  contact.aliases = [...new Set(tokens)];
 }
 
 function renderContacts() {
@@ -1253,11 +1431,15 @@ function renderContacts() {
     `;
     card.querySelector(".contact-role").addEventListener("input", (e) => {
       contact.role = e.target.value;
+      syncContactAliases(contact);
       saveData(state.data);
+      refreshAllDemoControls();
     });
     card.querySelector(".contact-name").addEventListener("input", (e) => {
       contact.name = e.target.value;
+      syncContactAliases(contact);
       saveData(state.data);
+      refreshAllDemoControls();
     });
     card.querySelector(".contact-phone").addEventListener("input", (e) => {
       contact.phone = e.target.value;
@@ -1275,6 +1457,7 @@ function renderContacts() {
     });
     el.contactsList.appendChild(card);
   });
+  refreshAllDemoControls();
 }
 
 function renderMemoryList() {
@@ -1292,12 +1475,16 @@ function renderMemoryList() {
     `;
     card.querySelector(".mem-title").addEventListener("input", (e) => {
       item.title = e.target.value;
+      item.localizedAnswers = null;
+      item.ttsAnswers = null;
       saveData(state.data);
+      refreshAllDemoControls();
     });
     card.querySelector(".mem-answer").addEventListener("input", (e) => {
       item.answer = e.target.value;
-      // Clear pre-baked localized overrides when caretaker edits text so spoken reply reflects updated fact
+      // Clear pre-baked localized & TTS overrides when caretaker edits text so spoken & displayed replies stay in sync
       item.localizedAnswers = null;
+      item.ttsAnswers = null;
       saveData(state.data);
     });
     card.querySelector(".mem-tags").addEventListener("input", (e) => {
@@ -1314,6 +1501,7 @@ function renderMemoryList() {
     });
     el.memoryList.appendChild(card);
   });
+  refreshAllDemoControls();
 }
 
 function renderActiveItems() {
@@ -1367,6 +1555,124 @@ function renderLogs() {
     .join("");
 }
 
+function buildDynamicDemoGroups() {
+  const home = getHomePlace(state.data);
+  const placeLabel = (home?.label || "Home").trim() || "Home";
+  const isDefaultHome = placeLabel.toLowerCase() === "home";
+
+  const cabButtons = [
+    {
+      lang: "hi",
+      badge: "Hindi",
+      text: isDefaultHome ? "Mujhe ghar jana hai, cab book kar do" : `Mujhe ${placeLabel} jana hai, cab book kar do`,
+    },
+    {
+      lang: "en",
+      badge: "English",
+      text: isDefaultHome ? "Book a cab home please" : `Book a cab to ${placeLabel} please`,
+    },
+    {
+      lang: "hinglish",
+      badge: "Hinglish",
+      text: isDefaultHome ? "Book a cab to ghar please" : `Book a cab to ${placeLabel} please`,
+    },
+  ];
+
+  const contacts = (state.data.contacts || []).filter((c) => (c?.name || "").trim());
+  const son = contacts.find((c) => (c.role || "").trim().toLowerCase() === "son") || contacts[0] || { role: "Son", name: "Rahul" };
+  const daughter = contacts.find((c) => c !== son && (c.role || "").trim().toLowerCase() === "daughter") || contacts[1];
+  const extras = contacts.filter((c) => c !== son && c !== daughter).slice(0, 2);
+
+  const sonRoleLower = (son.role || "Son").trim().toLowerCase();
+  const hiRoleWord = sonRoleLower === "son" ? "bete" : sonRoleLower === "daughter" ? "beti" : sonRoleLower === "father" ? "pita" : sonRoleLower === "mother" ? "maa" : null;
+  const callButtons = [
+    {
+      lang: "hi",
+      badge: "Hindi",
+      text: hiRoleWord ? `Mere ${hiRoleWord} ${son.name} ko phone lagao` : `${son.name} ko phone lagao`,
+    },
+    {
+      lang: "en",
+      badge: "English",
+      text: `Call my ${sonRoleLower} ${son.name}`,
+    },
+  ];
+  if (daughter) {
+    callButtons.push({
+      lang: "hinglish",
+      badge: "Hinglish",
+      text: `Call my ${(daughter.role || "family").trim().toLowerCase()} ${daughter.name}`,
+    });
+  }
+  extras.forEach((c) => {
+    const r = (c.role || "Contact").trim();
+    callButtons.push({
+      lang: "en",
+      badge: r,
+      text: `Call my ${r.toLowerCase()} ${c.name}`,
+    });
+  });
+
+  const vault = (state.data.memoryVault || []).filter((m) => (m?.title || "").trim());
+  const mem0 = vault[0];
+  const mem0Title = mem0?.title?.trim() || "evening BP medicine";
+  const isDefaultBp = mem0?.id === "mem-bp" && mem0Title.toLowerCase() === "evening bp medicine";
+  const memoryButtons = isDefaultBp
+    ? [
+        { lang: "hi", badge: "Hindi", text: "Meri shaam ki BP dawai kaunsi hai?" },
+        { lang: "en", badge: "English", text: "What is my evening BP medicine?" },
+        { lang: "hinglish", badge: "Hinglish", text: "Meri evening BP goli kaunsi hai?" },
+        { lang: "en", badge: "Person", text: `Who is ${son.name}?` },
+      ]
+    : [
+        { lang: "en", badge: "English", text: `What is my ${mem0Title.toLowerCase()}?` },
+        { lang: "hi", badge: "Hindi", text: `Meri ${mem0Title} ke baare mein batao` },
+        { lang: "en", badge: "Person", text: `Who is ${son.name}?` },
+        ...(vault[1]
+          ? [{ lang: "en", badge: "Saved #2", text: `What is my ${vault[1].title.trim().toLowerCase()}?` }]
+          : []),
+      ];
+
+  const primary = getPrimaryContact(state.data);
+  const edgeButtons = [
+    { lang: "hi", badge: "Missing Fact", text: "Meri car ki chabi kahan hai?" },
+    { lang: "en", badge: "Med Conf", text: `umm wo... ${primary?.name || "Rahul"}...` },
+    { lang: "en", badge: "Unrecognized", text: "blah blah kuch samajh nahi", label: "Unrecognized speech (1st / 2nd fail)" },
+  ];
+
+  return { cab: cabButtons, call: callButtons, memory: memoryButtons, edge: edgeButtons };
+}
+
+function renderDemoGroupButtons(targetEl) {
+  const groups = buildDynamicDemoGroups();
+  Object.entries(groups).forEach(([groupKey, items]) => {
+    const grid = targetEl.querySelector(`[data-demo-group="${groupKey}"]`);
+    if (!grid) return;
+    grid.innerHTML = items
+      .map(
+        (item) => `
+          <button type="button" class="demo-utterance-btn" data-lang="${escapeAttr(item.lang)}" data-text="${escapeAttr(item.text)}">
+            <span class="badge">${escapeHtml(item.badge)}</span> ${escapeHtml(item.label || `"${item.text}"`)}
+          </button>
+        `
+      )
+      .join("");
+    grid.querySelectorAll(".demo-utterance-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const text = btn.getAttribute("data-text");
+        const lang = btn.getAttribute("data-lang");
+        handleUtterance(text, { asrConfidence: 0.94, hintLang: lang });
+      });
+    });
+  });
+}
+
+function refreshAllDemoControls() {
+  [el.desktopDemoMount, el.hubDemoMount].forEach((mountEl) => {
+    if (mountEl) renderDemoGroupButtons(mountEl);
+  });
+}
+
 // ==================== DEMO CONTROLS MOUNTING ====================
 function mountDemoControls(targetEl) {
   const clone = el.demoControlsTemplate.content.cloneNode(true);
@@ -1390,13 +1696,15 @@ function mountDemoControls(targetEl) {
     syncDemoToggles();
   });
 
-  targetEl.querySelectorAll(".demo-utterance-btn").forEach((btn) => {
+  // Wire static demo buttons (SOS, Alarm, Date/Time, Q&A) once and render dynamic config-driven buttons
+  targetEl.querySelectorAll(".demo-btn-grid:not([data-demo-group]) .demo-utterance-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const text = btn.getAttribute("data-text");
       const lang = btn.getAttribute("data-lang");
       handleUtterance(text, { asrConfidence: 0.94, hintLang: lang });
     });
   });
+  renderDemoGroupButtons(targetEl);
 
   const form = targetEl.querySelector(".js-custom-utterance-form");
   const input = targetEl.querySelector(".js-custom-utterance-input");
@@ -1453,6 +1761,7 @@ function startAlarmTicker() {
       });
       speakText(tts.alarmRinging(match.ttsPhrase || match.spokenPhrase), match.lang || state.lastLang, {
         offline: state.offlineMode,
+        aiMode: getActiveAiMode(),
       });
     }
   }, 5000);
@@ -1470,22 +1779,73 @@ function escapeAttr(str) {
   return escapeHtml(str).replace(/"/g, "&quot;");
 }
 
+function syncSettingsModeUI() {
+  const cloudReady = Boolean(engineCapabilities.cloud_ready);
+  if (!cloudReady && state.data.aiHostingMode === "cloud") {
+    state.data.aiHostingMode = "local";
+    saveData(state.data);
+  }
+  const activeMode = getActiveAiMode();
+
+  if (el.aiModeLocalRadio) el.aiModeLocalRadio.checked = activeMode === "local";
+  if (el.aiModeCloudRadio) {
+    el.aiModeCloudRadio.disabled = !cloudReady;
+    el.aiModeCloudRadio.checked = activeMode === "cloud";
+  }
+  if (el.aiModeLocalCard) {
+    el.aiModeLocalCard.classList.toggle("mode-option-card--selected", activeMode === "local");
+  }
+  if (el.aiModeCloudCard) {
+    el.aiModeCloudCard.classList.toggle("mode-option-card--disabled", !cloudReady);
+    el.aiModeCloudCard.classList.toggle("mode-option-card--selected", activeMode === "cloud");
+    el.aiModeCloudCard.setAttribute("aria-disabled", String(!cloudReady));
+  }
+  if (el.aiModeCloudBadge) {
+    if (cloudReady) {
+      el.aiModeCloudBadge.textContent = activeMode === "cloud" ? "Sarvam AI • Active" : "Sarvam AI • Ready";
+      el.aiModeCloudBadge.className = `mode-badge ${activeMode === "cloud" ? "mode-badge--active" : "mode-badge--soon"}`;
+    } else {
+      el.aiModeCloudBadge.textContent = "Paid Plan • Coming Soon";
+      el.aiModeCloudBadge.className = "mode-badge mode-badge--soon";
+    }
+  }
+  if (el.cloudShowcaseNotice) {
+    el.cloudShowcaseNotice.textContent = cloudReady
+      ? `🟢 Sarvam AI configured on server (${engineCapabilities.cloud_stt_engine} + ${engineCapabilities.cloud_tts_engine} + ${engineCapabilities.cloud_llm_engine}). Select this card to test full cloud inference.`
+      : "🔮 Future Phase-2 option: not currently enabled in this local prototype. On low-RAM phones where local models aren't feasible, this cloud plan handles inference remotely.";
+  }
+
+  const localLlmPart = engineCapabilities.llm_ready ? ` + ${engineCapabilities.llm_engine}` : "";
+  const localLabel = !engineCapabilities.tts_ready
+    ? `🟡 Browser Fallback (${engineCapabilities.stt_engine}${localLlmPart})`
+    : engineCapabilities.warmed
+    ? `🟢 Local Neural Stack: ${engineCapabilities.stt_engine} + ${engineCapabilities.tts_engines.join(", ")}${localLlmPart}`
+    : `🟡 Warming up Local Neural Stack (${engineCapabilities.stt_engine}${localLlmPart})...`;
+
+  const cloudLabel = `☁️ Sarvam Cloud Stack: ${engineCapabilities.cloud_stt_engine} + ${engineCapabilities.cloud_tts_engine} + ${engineCapabilities.cloud_llm_engine}`;
+
+  document.querySelectorAll(".js-settings-local-status").forEach((node) => {
+    node.textContent = localLabel;
+  });
+  document.querySelectorAll(".js-voice-engine-status").forEach((node) => {
+    node.textContent = activeMode === "cloud" ? cloudLabel : localLabel;
+  });
+}
+
 // ==================== INIT & EVENT LISTENERS ====================
 async function updateEngineBadges() {
   const caps = await refreshEngineCapabilities();
-  const llmPart = caps.llm_ready ? ` + ${caps.llm_engine}` : "";
-  const label = caps.tts_ready
-    ? `🟢 Local Neural Stack: ${caps.stt_engine} + ${caps.tts_engines.join(", ")}${llmPart}`
-    : `🟡 Browser Fallback (${caps.stt_engine}${llmPart})`;
-  document.querySelectorAll(".js-voice-engine-status").forEach((node) => {
-    node.textContent = label;
-  });
+  syncSettingsModeUI();
 
   if (caps.planned_languages?.length) {
     const planned = caps.planned_languages.map((p) => p.name).join(", ");
     document.querySelectorAll(".js-lang-scope-status").forEach((node) => {
       node.textContent = `Demo Languages: English & Hindi (Hinglish) • Extensible to ${planned}`;
     });
+  }
+
+  if (caps.tts_ready && !caps.warmed) {
+    setTimeout(updateEngineBadges, 2000);
   }
 }
 
@@ -1500,6 +1860,9 @@ function init() {
 
   // Elder Mode main canvas tap
   el.voiceCanvasBtn.addEventListener("click", () => {
+    if (state.voicePhase === "thinking") {
+      return;
+    }
     if (state.voicePhase === "listening") {
       if (!recognizer.finishNow()) {
         recognizer.stop();
@@ -1508,6 +1871,16 @@ function init() {
       return;
     }
     openMic();
+  });
+
+  el.cancelThinkingBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cancelInFlightInteraction({ reopenMic: false });
+  });
+
+  el.retryThinkingBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cancelInFlightInteraction({ reopenMic: true });
   });
 
   // Solid red SOS button (no confirmation)
@@ -1556,7 +1929,7 @@ function init() {
 
   el.asrLangSelect.addEventListener("change", (e) => {
     state.data.asrLang = e.target.value;
-    state.lastLang = normalizeLang(e.target.value);
+    state.lastLang = getPreferredLang();
     updateTopBadges();
     saveData(state.data);
   });
@@ -1608,6 +1981,58 @@ function init() {
     renderCaretakerHub();
     updateTopBadges();
   });
+
+  let saveFeedbackTimer = null;
+  const saveCaretakerChanges = (statusNode) => {
+    (state.data.contacts || []).forEach(syncContactAliases);
+    (state.data.memoryVault || []).forEach((item) => {
+      if (!item.localizedAnswers && item.ttsAnswers) {
+        item.ttsAnswers = null;
+      }
+    });
+    state.pendingPrompt = null;
+    state.lastLang = getPreferredLang();
+    saveData(state.data);
+    refreshAllDemoControls();
+    updateTopBadges();
+    addActivityLog(state.data, {
+      type: "system",
+      title: "Caretaker profile & memory saved",
+      detail: "Updated contacts, places, and Memory Vault synced for subsequent questions.",
+      lang: state.lastLang,
+    });
+    renderLogs();
+    if (statusNode) {
+      clearTimeout(saveFeedbackTimer);
+      statusNode.textContent = "✓ Saved & synced! Next questions will use your updates.";
+      statusNode.classList.remove("hidden");
+      saveFeedbackTimer = setTimeout(() => {
+        statusNode.classList.add("hidden");
+      }, 3500);
+    }
+  };
+
+  el.saveProfileBtn?.addEventListener("click", () => saveCaretakerChanges(el.profileSaveStatus));
+  el.saveMemoryBtn?.addEventListener("click", () => saveCaretakerChanges(el.memorySaveStatus));
+
+  const onAiHostingModeChange = (mode) => {
+    if (mode === "cloud" && !engineCapabilities.cloud_ready) return;
+    state.data.aiHostingMode = mode === "cloud" ? "cloud" : "local";
+    saveData(state.data);
+    syncSettingsModeUI();
+    addActivityLog(state.data, {
+      type: "system",
+      title: state.data.aiHostingMode === "cloud" ? "Switched to Sarvam Cloud Hosted AI" : "Switched to On-Device Local AI",
+      detail:
+        state.data.aiHostingMode === "cloud"
+          ? "Using Sarvam Saaras v4 STT, Bulbul v4-Flash TTS & Sarvam-105B LLM."
+          : "Using local Faster-Whisper, Piper VITS & Qwen2.5-1.5B-Instruct.",
+      lang: state.lastLang,
+    });
+    renderLogs();
+  };
+  el.aiModeLocalRadio?.addEventListener("change", () => onAiHostingModeChange("local"));
+  el.aiModeCloudRadio?.addEventListener("change", () => onAiHostingModeChange("cloud"));
 
   // Desktop collapsible drawer
   el.toggleDrawerBtn.addEventListener("click", () => {

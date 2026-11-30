@@ -11,18 +11,38 @@ A family caretaker sets up personal details once; the elder operates everything 
 
 ---
 
-## One-Command Docker Startup (No API Keys Required)
+## AI Hosting Modes (Caretaker Hub → Settings)
 
-SaathiVoice starts cleanly with **zero `.env` file** and **zero secret keys**. By default, `docker compose up --build` downloads and bakes the open-source **Faster-Whisper (`small`, int8)** STT model, **Piper VITS** Hindi + English TTS models, and **LangChain + Qwen2.5-1.5B-Instruct (`Q4_K_M` GGUF)** local LLM intent & tool router into the image:
+SaathiVoice supports two AI execution modes, switchable in **Caretaker Hub → Settings**:
+
+### 1. On-Device Local Mode *(Default — Requires Model Download)*
+- **Requires ~1.6–1.7 GB model download** (`faster-whisper-small` STT, `Piper VITS` Hindi & English TTS, and `Qwen2.5-1.5B-Instruct` `Q4_K_M` LLM).
+- **Zero API keys required:** During `docker compose up --build` (or `python setup_models.py`), all models are downloaded once into `models/` and run locally with full privacy and offline support.
+- Designed for phones/hosts with at least **6 GB RAM** and **3.5–4 GB free storage**.
+
+### 2. Cloud Hosted / API Key Mode *(Requires `SARVAM_API_KEY`)*
+- Powered by **Sarvam AI** (`saaras:v4` STT, `bulbul:v4-flash` TTS, and `sarvam-105b` LLM) — **no local model inference downloads required**, built for lighter devices (`2–4 GB RAM` phones) with an active internet connection.
+- **API Key Configuration Required:** Option 2 (**SaathiVoice Cloud Hosted**) stays locked in Settings until `SARVAM_API_KEY` is configured on the server:
+  ```bash
+  cp .env.example .env
+  # Edit .env and set: SARVAM_API_KEY=your_sarvam_api_key
+  ```
+- Optional overrides in `.env`: `SAATHIVOICE_SARVAM_STT_MODEL`, `SAATHIVOICE_SARVAM_TTS_MODEL`, `SAATHIVOICE_SARVAM_LLM_MODEL`.
+- `.env` is ignored by both `.gitignore` and `.dockerignore` so keys are only read server-side and never exposed to the browser or committed to git.
+
+---
+
+## One-Command Docker Startup
+
+By default, `docker compose up --build` downloads and caches the local open-source **Faster-Whisper (`small`, int8)** STT model, **Piper VITS** Hindi + English TTS models, and **LangChain + Qwen2.5-1.5B-Instruct (`Q4_K_M` GGUF)** router into the image, and forwards any `SARVAM_API_KEY` from `.env` if present:
 
 ```bash
 docker compose up --build
 ```
 
-Then open **[http://localhost:3000](http://localhost:3000)** (health check: `http://localhost:3000/api/health`, tool registry: `http://localhost:3000/api/tools`). Demo Controls will show:
-`🟢 Local Neural Stack: faster-whisper-small + piper-hi, piper-en + langchain+qwen2.5-1.5b-instruct`
+Then open **[http://localhost:3000](http://localhost:3000)** (health check: `http://localhost:3000/api/health`, tool registry: `http://localhost:3000/api/tools`). Demo Controls show the active stack (`🟢 Local Neural Stack` or `☁️ Sarvam Cloud Stack` when Cloud Hosted mode is selected in **Settings**).
 
-*(To disable automatic model download when running locally without Docker, set `SAATHIVOICE_AUTO_DOWNLOAD=0`; SaathiVoice automatically falls back to browser Web Speech API.)*
+*(To skip automatic local model downloads when testing Cloud API mode locally without Docker, set `SAATHIVOICE_AUTO_DOWNLOAD=0`; when offline or without local models/keys, SaathiVoice falls back gracefully to the browser Web Speech API.)*
 
 ---
 
@@ -32,9 +52,12 @@ Then open **[http://localhost:3000](http://localhost:3000)** (health check: `htt
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python setup_models.py   # Optional: downloads Faster-Whisper + Piper Hindi/English models
+pip install -r requirements-cloud.txt   # Optional: required for Sarvam Cloud API mode
+python setup_models.py                  # Downloads Faster-Whisper, Piper EN/HI, and Qwen2.5-1.5B (~1.6–1.7 GB)
 python server.py
 ```
+
+If you plan to use **Cloud Hosted (API Key) mode**, configure `.env` (`cp .env.example .env` and set `SARVAM_API_KEY`) before starting `server.py`.
 
 Open **[http://localhost:3000](http://localhost:3000)**.
 

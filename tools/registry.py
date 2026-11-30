@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from tools.providers import (
     CaretakerVaultProvider,
+    LiveWebSearchProvider,
     LocalLlmQaProvider,
     MockAlarmProvider,
     MockCabProvider,
@@ -60,6 +61,10 @@ class GeneralQaArgs(BaseModel):
 
 class UnrecognizedArgs(BaseModel):
     pass
+
+
+class PersonalContextSearchArgs(BaseModel):
+    query: str = Field(description="Question or entity name/topic to inspect across Caretaker Contacts, Memory Vault, Places, Profile, and Alarms")
 
 
 def _resolve_place(destination: str, places: list) -> dict:
@@ -263,19 +268,74 @@ def get_current_datetime(query_type: str = "date") -> dict:
 def answer_general_question(question: str, short_answer: str = "") -> dict:
     """Answer any general knowledge, weather/health tip, math, or everyday question concisely in 1-2 sentences."""
     req = _REQ_CONTEXT.get()
-    qa = req["providers"]["qa"].format_answer(question=question, answer=short_answer)
+    qa = req["providers"]["qa"].answer_grounded(
+        question=question,
+        fallback_answer=short_answer,
+        lang=req.get("lang", "en"),
+        search_provider=req["providers"].get("web_search"),
+        synthesizer=req.get("qa_synthesizer"),
+        offline=bool((req.get("context") or {}).get("offline")),
+    )
     return {
         "intent": "GENERAL_ANSWER",
         "confidence": "high",
         "title": "SaathiVoice Answer",
         "answer": qa["answer"],
-        "tool_call": {"name": "answer_general_question", "args": {"question": question}, "output": qa, "provider_mode": "local-llm-qa"},
+        "tool_call": {
+            "name": "answer_general_question",
+            "args": {"question": question},
+            "output": qa,
+            "provider_mode": qa.get("provider", "local-llm-qa"),
+        },
+    }
+
+
+@tool(args_schema=PersonalContextSearchArgs)
+def search_personal_context(query: str) -> dict:
+    """Inspect Caretaker Contacts (relationship/role/phone), Memory Vault notes, Saved Places, Elder Profile, and Active Alarms to answer personal questions."""
+    req = _REQ_CONTEXT.get()
+    ctx = req.get("context") or {}
+    lang = req.get("lang", "en")
+    memory_extractor = req.get("memory_extractor")
+    search_res = req["providers"]["memory"].search_all(
+        query, ctx, synthesizer=memory_extractor, lang=lang
+    )
+
+    status = search_res.get("status", "not_found")
+    if status == "found":
+        answer = (search_res.get("answer") or "").strip()
+        if answer:
+            return {
+                "intent": "GENERAL_ANSWER",
+                "confidence": "high",
+                "title": "Personal Memory & Context",
+                "answer": answer,
+                "tool_call": {
+                    "name": "search_personal_context",
+                    "args": {"query": query},
+                    "output": search_res,
+                    "provider_mode": "caretaker-context-agent",
+                },
+            }
+
+    if status == "general_question":
+        return answer_general_question.invoke({"question": query, "short_answer": ""})
+
+    return {
+        "intent": "MEMORY_MISSING",
+        "confidence": "high",
+        "tool_call": {
+            "name": "search_personal_context",
+            "args": {"query": query},
+            "output": {"found": False, "status": status},
+            "provider_mode": "caretaker-vault",
+        },
     }
 
 
 @tool(args_schema=UnrecognizedArgs)
 def unrecognized() -> dict:
-    """Fallback when speech is gibberish or does not match any tool."""
+    """Fallback ONLY when speech is pure noise or unintelligible gibberish."""
     return {
         "intent": "UNRECOGNIZED",
         "confidence": "low",
@@ -287,14 +347,13 @@ REGISTERED_TOOLS = [
     trigger_sos,
     book_cab,
     call_contact,
-    recall_memory,
-    memory_missing,
+    search_personal_context,
     set_alarm,
     get_current_datetime,
     answer_general_question,
     unrecognized,
 ]
-TOOL_MAP = {t.name: t for t in REGISTERED_TOOLS}
+TOOL_MAP = {t.name: t for t in [*REGISTERED_TOOLS, recall_memory, memory_missing]}
 
 TOOL_SCHEMAS = [
     {
@@ -302,10 +361,11 @@ TOOL_SCHEMAS = [
         "description": t.description,
         "parameters": t.args_schema.model_json_schema() if t.args_schema else {"type": "object", "properties": {}},
         "provider_mode": (
-            "caretaker-vault" if "memory" in t.name
+            "caretaker-context-agent" if t.name == "search_personal_context"
+            else ("caretaker-vault" if "memory" in t.name
             else ("system-clock" if t.name == "get_current_datetime"
-            else ("local-llm-qa" if t.name == "answer_general_question"
-            else ("none" if t.name == "unrecognized" else "mock")))
+            else ("local-llm-qa+web-search" if t.name == "answer_general_question"
+            else ("none" if t.name == "unrecognized" else "mock"))))
         ),
     }
     for t in REGISTERED_TOOLS
@@ -323,6 +383,7 @@ class ToolExecutor:
         memory_provider=None,
         datetime_provider=None,
         qa_provider=None,
+        web_search_provider=None,
     ):
         self.location = location_provider or MockLocationProvider()
         self.cab = cab_provider or MockCabProvider()
@@ -332,6 +393,7 @@ class ToolExecutor:
         self.memory = memory_provider or CaretakerVaultProvider()
         self.datetime = datetime_provider or SystemDateTimeProvider()
         self.qa = qa_provider or LocalLlmQaProvider()
+        self.web_search = web_search_provider or LiveWebSearchProvider()
 
     def _provider_bundle(self) -> dict:
         return {
@@ -343,15 +405,27 @@ class ToolExecutor:
             "memory": self.memory,
             "datetime": self.datetime,
             "qa": self.qa,
+            "web_search": self.web_search,
         }
 
-    def execute(self, tool_name: str, args: dict, context: dict, lang: str = "hi", confidence: str = "high") -> dict:
+    def execute(
+        self,
+        tool_name: str,
+        args: dict,
+        context: dict,
+        lang: str = "hi",
+        confidence: str = "high",
+        qa_synthesizer=None,
+        memory_extractor=None,
+    ) -> dict:
         selected = TOOL_MAP.get(tool_name, unrecognized)
         token = _REQ_CONTEXT.set({
             "providers": self._provider_bundle(),
             "context": context or {},
             "lang": lang,
             "confidence": confidence,
+            "qa_synthesizer": qa_synthesizer,
+            "memory_extractor": memory_extractor,
         })
         try:
             return selected.invoke(args if selected is not unrecognized else {})

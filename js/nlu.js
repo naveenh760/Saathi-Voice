@@ -40,7 +40,13 @@ export function detectLanguage(text, preferredAsrLang = "auto", hintLang = null)
   }
 
   if (hiScore > 0 && enScore >= 2 && !tokens.some((t) => ["mujhe", "hoon", "kaunsi", "rasta", "lagao"].includes(t))) {
+    if (preferredAsrLang && preferredAsrLang.startsWith("en") && hiScore < 4) {
+      return "en";
+    }
     return "hinglish";
+  }
+  if (preferredAsrLang && preferredAsrLang.startsWith("en")) {
+    return hiScore >= 4 && hiScore > enScore * 2 ? "hi" : "en";
   }
   if (hiScore >= 2) return "hi";
   if (enScore > 0) return "en";
@@ -272,9 +278,16 @@ export function classifyIntent(rawText, data, options = {}) {
     };
   }
 
-  // 4. Call by Relationship / Contact
+  // 4. Call by Relationship / Contact  — offline fallback only.
+  //    When the LLM is online it handles all intent-routing including info questions.
+  //    Here we only do two things deterministically:
+  //      a) Explicit call verbs  → CALL_CONTACT (high)
+  //      b) Very short 1-2 token utterance matching a contact name → CALL_CONTACT (medium, asks confirmation)
+  //    Everything else (who-is, what-are-my-children, family, etc.) falls through
+  //    to UNRECOGNIZED so the server-side LLM agent handles it.
   const callTriggers = ["call", "phone", "ring", "dial", "lagao", "laga", "कॉल", "फोन", "फ़ोन", "लगाओ", "मिलाओ"];
   const hasCallVerb = tokens.some((t) => callTriggers.includes(t));
+
   const contactMatch = findMatchedContact(tokens, data);
 
   if (contactMatch && hasCallVerb) {
@@ -287,7 +300,7 @@ export function classifyIntent(rawText, data, options = {}) {
     };
   }
 
-  if (contactMatch && !hasCallVerb && tokens.length <= 3) {
+  if (contactMatch && !hasCallVerb && tokens.length <= 2) {
     return {
       intent: "CALL_CONTACT",
       confidence: "medium",

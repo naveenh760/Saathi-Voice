@@ -14,12 +14,20 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
+
+ROOT_DIR = Path(__file__).resolve().parent
+try:
+    from dotenv import load_dotenv
+    load_dotenv(ROOT_DIR / ".env")
+except ImportError:
+    pass
 
 from llm_router import llm_router
 from tools.registry import TOOL_SCHEMAS
 from voice_engine import MODELS_DIR, engine
 
-ROOT_DIR = Path(__file__).resolve().parent
+_MODELS_WARMED = threading.Event()
 
 
 class SaathiHandler(SimpleHTTPRequestHandler):
@@ -48,6 +56,8 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                     "status": "ok",
                     "app": "SaathiVoice",
                     "mode": "keyless-local",
+                    "warmed": _MODELS_WARMED.is_set(),
+                    "cloud_ready": bool(caps.get("cloud_speech_ready") and llm_caps.get("cloud_llm_ready")),
                     **caps,
                     **llm_caps,
                 },
@@ -66,6 +76,9 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                         "sos": type(llm_router.executor.sos).__name__,
                         "alarm": type(llm_router.executor.alarm).__name__,
                         "memory": type(llm_router.executor.memory).__name__,
+                        "datetime": type(llm_router.executor.datetime).__name__,
+                        "qa": type(llm_router.executor.qa).__name__,
+                        "web_search": type(llm_router.executor.web_search).__name__,
                     },
                 },
             )
@@ -89,7 +102,8 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                 utterance = data.get("utterance", "")
                 lang = data.get("lang", "hi")
                 context = data.get("context") or {}
-                result = llm_router.route_and_execute(utterance=utterance, context=context, lang=lang)
+                mode = (data.get("mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "local")).strip().lower()
+                result = llm_router.route_and_execute(utterance=utterance, context=context, lang=lang, mode=mode)
                 if result is None:
                     self._send_json(503, {"error": "Local LLM model not available; use deterministic NLU fallback"})
                     return
@@ -116,7 +130,8 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                 text = data.get("text", "")
                 lang = data.get("lang", "hi")
                 speed = float(data.get("speed", 0.85))
-                wav_bytes = engine.synthesize_wav(text=text, lang=lang, speed=speed)
+                mode = (data.get("mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "local")).strip().lower()
+                wav_bytes = engine.synthesize_wav(text=text, lang=lang, speed=speed, mode=mode)
                 if not wav_bytes:
                     self._send_json(503, {"error": "Local TTS model not available; use browser fallback"})
                     return
@@ -133,7 +148,12 @@ class SaathiHandler(SimpleHTTPRequestHandler):
             try:
                 mime_type = self.headers.get("Content-Type", "audio/webm")
                 lang_hint = self.headers.get("X-Lang-Hint", "auto")
-                result = engine.transcribe_audio(body, mime_type=mime_type, lang_hint=lang_hint)
+                mode = (self.headers.get("X-AI-Mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "local")).strip().lower()
+                raw_keyterms = self.headers.get("X-Keyterms", "")
+                keyterms = [k.strip() for k in raw_keyterms.split(",") if k.strip()] if raw_keyterms else None
+                result = engine.transcribe_audio(
+                    body, mime_type=mime_type, lang_hint=lang_hint, mode=mode, keyterms=keyterms
+                )
                 if result is None:
                     self._send_json(503, {"error": "Local STT model not available; use browser fallback"})
                     return
@@ -166,15 +186,23 @@ def _bootstrap_models_in_background():
 def _safe_ensure_models(ensure_fn):
     try:
         ensure_fn(MODELS_DIR)
-        llm_router.preload()
+        _preload_all_engines()
     except Exception as exc:
         print(f"[SaathiVoice] Background model download warning: {exc}")
+
+
+def _preload_all_engines():
+    t0 = time.time()
+    engine.preload()
+    llm_router.preload()
+    _MODELS_WARMED.set()
+    print(f"[SaathiVoice] Models warmed and ready in {time.time() - t0:.2f}s")
 
 
 def main():
     port = int(os.environ.get("PORT", "3000"))
     _bootstrap_models_in_background()
-    threading.Thread(target=llm_router.preload, daemon=True).start()
+    threading.Thread(target=_preload_all_engines, daemon=True).start()
     caps = engine.capabilities()
     llm_caps = llm_router.capabilities()
     server = ThreadingHTTPServer(("0.0.0.0", port), SaathiHandler)

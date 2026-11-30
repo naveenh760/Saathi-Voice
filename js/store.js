@@ -4,7 +4,8 @@ const DATA_KEY = "saathivoice_data_v4";
 export function createDefaultData() {
   return {
     elderName: "Dadaji",
-    asrLang: "auto",
+    asrLang: "en-IN",
+    aiHostingMode: "local",
     places: [
       {
         id: "place-home",
@@ -142,12 +143,21 @@ export function loadData() {
     }
     const parsed = JSON.parse(raw);
     const defaults = createDefaultData();
+    const loadedVault = Array.isArray(parsed.memoryVault) ? parsed.memoryVault : defaults.memoryVault;
+    const syncedVault = loadedVault.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      // Ensure edited Memory Vault items never speak stale hardcoded ttsAnswers
+      if (!item.localizedAnswers && item.ttsAnswers) {
+        return { ...item, ttsAnswers: null };
+      }
+      return item;
+    });
     return {
       ...defaults,
       ...parsed,
       places: Array.isArray(parsed.places) && parsed.places.length ? parsed.places : defaults.places,
       contacts: Array.isArray(parsed.contacts) && parsed.contacts.length ? parsed.contacts : defaults.contacts,
-      memoryVault: Array.isArray(parsed.memoryVault) ? parsed.memoryVault : defaults.memoryVault,
+      memoryVault: syncedVault,
       alarms: Array.isArray(parsed.alarms) ? parsed.alarms : [],
       activityLog: Array.isArray(parsed.activityLog) ? parsed.activityLog : [],
     };

@@ -19,8 +19,8 @@ PIPER_VOICES = {
         "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium.tar.bz2",
     },
     "en": {
-        "dir": "vits-piper-en_US-amy-medium",
-        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-medium.tar.bz2",
+        "dir": "vits-piper-en_US-lessac-high",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-high.tar.bz2",
     },
 }
 

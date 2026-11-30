@@ -71,6 +71,20 @@
               <div id="voiceStateText" class="voice-state-text">Tap &amp; Speak</div>
               <div id="voiceSubText" class="voice-sub-text">Tap anywhere &amp; speak slowly</div>
 
+              <div id="thinkingProgressWrap" class="thinking-progress-wrap hidden" aria-live="polite">
+                <div class="thinking-steps">
+                  <span id="stepCaptured" class="thinking-step done">✓ Captured</span>
+                  <span class="thinking-step-arrow">→</span>
+                  <span id="stepThinking" class="thinking-step active">● Thinking</span>
+                  <span class="thinking-step-arrow">→</span>
+                  <span id="stepAnswer" class="thinking-step">○ Answer</span>
+                </div>
+                <div class="thinking-progress-track" role="progressbar" aria-label="Thinking progress" aria-valuemin="0" aria-valuemax="100">
+                  <div class="thinking-progress-bar"></div>
+                </div>
+                <div id="thinkingElapsedText" class="thinking-elapsed-text">Working on it...</div>
+              </div>
+
               <div id="transcriptBox" class="transcript-box hidden">
                 <p id="transcriptText" class="transcript-text"></p>
               </div>
@@ -79,6 +93,11 @@
                 <p id="replyText" class="reply-text"></p>
               </div>
             </button>
+
+            <div id="thinkingActionsBar" class="thinking-actions-bar hidden" aria-label="Cancel or re-ask">
+              <button type="button" id="cancelThinkingBtn" class="thinking-action-btn thinking-action-btn--stop">✕ Stop</button>
+              <button type="button" id="retryThinkingBtn" class="thinking-action-btn thinking-action-btn--retry">🎙️ Ask Again</button>
+            </div>
 
             <!-- Dynamic Action Overlay inside Center 75% (YES/NO, Choices, Cab, Call, SOS, Memory, Alarm) -->
             <div id="flowOverlay" class="flow-overlay hidden" role="region" aria-live="assertive"></div>
@@ -139,6 +158,7 @@
         <nav class="hub-tabs" role="tablist" aria-label="Caretaker Sections">
           <button type="button" class="hub-tab active" data-tab="profile">Setup</button>
           <button type="button" class="hub-tab" data-tab="memory">Memory</button>
+          <button type="button" class="hub-tab" data-tab="settings">Settings</button>
           <button type="button" class="hub-tab" data-tab="logs">Activity</button>
           <button type="button" class="hub-tab" data-tab="demo">Demo</button>
         </nav>
@@ -155,9 +175,9 @@
               <label class="field-label">
                 <span>Speech Recognition Language</span>
                 <select id="asrLangSelect" class="hub-input">
-                  <option value="auto">Auto-detect: English &amp; Hindi (Recommended)</option>
+                  <option value="en-IN">Indian English (Default — Fastest)</option>
+                  <option value="auto">Auto-detect: English &amp; Hindi</option>
                   <option value="hi-IN">Hindi / Hinglish (hi-IN)</option>
-                  <option value="en-IN">Indian English (en-IN)</option>
                   <option value="kn-IN" disabled>Kannada (kn-IN) — Extensible / Coming Soon</option>
                   <option value="ta-IN" disabled>Tamil (ta-IN) — Extensible / Coming Soon</option>
                   <option value="mr-IN" disabled>Marathi (mr-IN) — Extensible / Coming Soon</option>
@@ -185,6 +205,11 @@
               </div>
               <div id="contactsList" class="hub-list"></div>
             </div>
+
+            <div class="hub-save-bar">
+              <button id="saveProfileBtn" type="button" class="hub-save-btn">💾 Save Changes</button>
+              <span id="profileSaveStatus" class="hub-save-status hidden"></span>
+            </div>
           </div>
 
           <!-- Tab 2: Memory Vault -->
@@ -198,13 +223,80 @@
               <div id="memoryList" class="hub-list"></div>
             </div>
 
+            <div class="hub-save-bar">
+              <button id="saveMemoryBtn" type="button" class="hub-save-btn">💾 Save Memory Vault</button>
+              <span id="memorySaveStatus" class="hub-save-status hidden"></span>
+            </div>
+
             <div class="hub-card">
               <h2 class="hub-card-title">Active Alarms &amp; Cab</h2>
               <div id="activeItemsList" class="hub-list"></div>
             </div>
           </div>
 
-          <!-- Tab 3: Activity Log -->
+          <!-- Tab 3: AI Model & Hosting Settings -->
+          <div id="tab-settings" class="hub-panel hidden">
+            <div class="hub-card">
+              <h2 class="hub-card-title">AI Model &amp; Hosting Mode</h2>
+              <p class="hub-hint">
+                Choose how speech recognition, voice, and AI assistant models run on the elder's phone.
+              </p>
+
+              <!-- Option 1: On-Device Local Models -->
+              <label id="aiModeLocalCard" class="mode-option-card mode-option-card--selected" for="aiModeLocalRadio">
+                <div class="mode-option-head">
+                  <div class="mode-option-title-wrap">
+                    <input id="aiModeLocalRadio" type="radio" name="aiHostingMode" value="local" checked />
+                    <span class="mode-option-title">1. On-Device Download</span>
+                  </div>
+                  <span class="mode-badge mode-badge--active">Active • Free</span>
+                </div>
+                <p class="mode-option-desc">
+                  All AI models are downloaded once onto the phone and run locally with full privacy and offline support.
+                </p>
+                <div class="mode-specs-box">
+                  <div class="mode-specs-title">Minimum Phone Specifications Required</div>
+                  <ul class="mode-specs-list">
+                    <li><strong>Download Size:</strong> ~1.6–1.7 GB (Qwen2.5-1.5B + Whisper Small + Piper EN/HI)</li>
+                    <li><strong>RAM:</strong> 6 GB minimum (8 GB+ recommended for smooth turns)</li>
+                    <li><strong>Free Storage:</strong> 3.5–4 GB free flash space</li>
+                    <li><strong>Processor:</strong> 64-bit ARMv8.2+ (Snapdragon 6/7+, Dimensity 700+, Apple A14+)</li>
+                    <li><strong>OS:</strong> Android 11+ (64-bit) or iOS 16+</li>
+                  </ul>
+                </div>
+                <div class="mode-runtime-status js-settings-local-status">
+                  🟢 Local neural stack active on this host
+                </div>
+              </label>
+
+              <!-- Option 2: Cloud Hosted (Paid Plan / Sarvam Experimental) -->
+              <label id="aiModeCloudCard" class="mode-option-card mode-option-card--disabled" for="aiModeCloudRadio" aria-disabled="true">
+                <div class="mode-option-head">
+                  <div class="mode-option-title-wrap">
+                    <input id="aiModeCloudRadio" type="radio" name="aiHostingMode" value="cloud" disabled />
+                    <span class="mode-option-title">2. SaathiVoice Cloud Hosted</span>
+                  </div>
+                  <span id="aiModeCloudBadge" class="mode-badge mode-badge--soon">Paid Plan • Coming Soon</span>
+                </div>
+                <p class="mode-option-desc">
+                  All AI, speech-to-text, and voice models are hosted in the cloud (Sarvam Saaras v4 STT, Bulbul v4-Flash TTS &amp; Sarvam-105B LLM). Requires internet — zero heavy downloads on the phone.
+                </p>
+                <div class="mode-specs-box mode-specs-box--muted">
+                  <div class="mode-specs-title">Designed for Budget / Older Elder Phones</div>
+                  <ul class="mode-specs-list">
+                    <li><strong>App Size:</strong> Lightweight (~25–40 MB; zero 1.7 GB download)</li>
+                    <li><strong>RAM:</strong> Works smoothly on 2–4 GB RAM phones</li>
+                    <li><strong>Connectivity:</strong> Active internet required for AI; SOS SMS &amp; Memory Vault stay cached offline</li>
+                  </ul>
+                </div>
+                <div id="cloudShowcaseNotice" class="mode-showcase-note">
+                  🔮 Future Phase-2 option: not currently enabled in this local prototype. On low-RAM phones where local models aren't feasible, this cloud plan handles inference remotely.
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tab 4: Activity Log -->
           <div id="tab-logs" class="hub-panel hidden">
             <div class="hub-card">
               <div class="hub-card-head">
@@ -219,7 +311,7 @@
             </div>
           </div>
 
-          <!-- Tab 4: Caretaker Hub Demo Controls -->
+          <!-- Tab 5: Caretaker Hub Demo Controls -->
           <div id="tab-demo" class="hub-panel hidden">
             <div id="hubDemoMount"></div>
           </div>
@@ -268,7 +360,7 @@
 
       <div class="demo-group">
         <div class="demo-group-title">1 · Book Cab Home</div>
-        <div class="demo-btn-grid">
+        <div class="demo-btn-grid" data-demo-group="cab">
           <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Mujhe ghar jana hai, cab book kar do">
             <span class="badge">Hindi</span> "Mujhe ghar jana hai, cab book kar do"
           </button>
@@ -283,7 +375,7 @@
 
       <div class="demo-group">
         <div class="demo-group-title">2 · Call by Relationship</div>
-        <div class="demo-btn-grid">
+        <div class="demo-btn-grid" data-demo-group="call">
           <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Mere bete ko phone lagao">
             <span class="badge">Hindi</span> "Mere bete ko phone lagao"
           </button>
@@ -310,7 +402,7 @@
 
       <div class="demo-group">
         <div class="demo-group-title">4 · Memory Vault Recall</div>
-        <div class="demo-btn-grid">
+        <div class="demo-btn-grid" data-demo-group="memory">
           <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Meri shaam ki BP dawai kaunsi hai?">
             <span class="badge">Hindi</span> "Meri shaam ki BP dawai kaunsi hai?"
           </button>
@@ -352,7 +444,7 @@
 
       <div class="demo-group">
         <div class="demo-group-title">Edge Cases</div>
-        <div class="demo-btn-grid">
+        <div class="demo-btn-grid" data-demo-group="edge">
           <button type="button" class="demo-utterance-btn" data-lang="hi" data-text="Meri car ki chabi kahan hai?">
             <span class="badge">Missing Fact</span> "Meri car ki chabi kahan hai?"
           </button>
