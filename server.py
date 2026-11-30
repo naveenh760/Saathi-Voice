@@ -24,10 +24,28 @@ except ImportError:
     pass
 
 from llm_router import llm_router
+from setup_models import ensure_models, local_models_installed
 from tools.registry import TOOL_SCHEMAS
 from voice_engine import MODELS_DIR, engine
 
 _MODELS_WARMED = threading.Event()
+_DOWNLOAD_LOCK = threading.Lock()
+_DOWNLOAD_STATE = {
+    "status": "not_downloaded",  # not_downloaded | downloading | warming | ready | error
+    "step": "",
+    "progress": 0,
+    "error": "",
+}
+
+
+def _get_download_state() -> dict:
+    with _DOWNLOAD_LOCK:
+        return dict(_DOWNLOAD_STATE)
+
+
+def _set_download_state(**kwargs):
+    with _DOWNLOAD_LOCK:
+        _DOWNLOAD_STATE.update(kwargs)
 
 
 class SaathiHandler(SimpleHTTPRequestHandler):
@@ -57,6 +75,8 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                     "app": "SaathiVoice",
                     "mode": "keyless-local",
                     "warmed": _MODELS_WARMED.is_set(),
+                    "local_models_ready": local_models_installed(MODELS_DIR),
+                    "local_download": _get_download_state(),
                     "cloud_ready": bool(caps.get("cloud_speech_ready") and llm_caps.get("cloud_llm_ready")),
                     **caps,
                     **llm_caps,
@@ -89,6 +109,11 @@ class SaathiHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
+        if self.path == "/api/models/download":
+            state = _start_local_model_download()
+            self._send_json(202 if state["status"] in ("downloading", "warming") else 200, {"local_download": state})
+            return
+
         content_length = int(self.headers.get("Content-Length", "0") or "0")
         if content_length <= 0 or content_length > 20 * 1024 * 1024:
             self._send_json(400, {"error": "Invalid payload size"})
@@ -102,10 +127,10 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                 utterance = data.get("utterance", "")
                 lang = data.get("lang", "hi")
                 context = data.get("context") or {}
-                mode = (data.get("mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "local")).strip().lower()
+                mode = (data.get("mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "cloud")).strip().lower()
                 result = llm_router.route_and_execute(utterance=utterance, context=context, lang=lang, mode=mode)
                 if result is None:
-                    self._send_json(503, {"error": "Local LLM model not available; use deterministic NLU fallback"})
+                    self._send_json(503, {"error": "Selected AI model not available; use fallback or download local models"})
                     return
                 self._send_json(200, result)
             except Exception as exc:
@@ -130,10 +155,10 @@ class SaathiHandler(SimpleHTTPRequestHandler):
                 text = data.get("text", "")
                 lang = data.get("lang", "hi")
                 speed = float(data.get("speed", 0.85))
-                mode = (data.get("mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "local")).strip().lower()
+                mode = (data.get("mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "cloud")).strip().lower()
                 wav_bytes = engine.synthesize_wav(text=text, lang=lang, speed=speed, mode=mode)
                 if not wav_bytes:
-                    self._send_json(503, {"error": "Local TTS model not available; use browser fallback"})
+                    self._send_json(503, {"error": "TTS model not available; use browser fallback"})
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/wav")
@@ -148,14 +173,14 @@ class SaathiHandler(SimpleHTTPRequestHandler):
             try:
                 mime_type = self.headers.get("Content-Type", "audio/webm")
                 lang_hint = self.headers.get("X-Lang-Hint", "auto")
-                mode = (self.headers.get("X-AI-Mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "local")).strip().lower()
+                mode = (self.headers.get("X-AI-Mode") or os.environ.get("SAATHIVOICE_DEFAULT_AI_MODE", "cloud")).strip().lower()
                 raw_keyterms = self.headers.get("X-Keyterms", "")
                 keyterms = [k.strip() for k in raw_keyterms.split(",") if k.strip()] if raw_keyterms else None
                 result = engine.transcribe_audio(
                     body, mime_type=mime_type, lang_hint=lang_hint, mode=mode, keyterms=keyterms
                 )
                 if result is None:
-                    self._send_json(503, {"error": "Local STT model not available; use browser fallback"})
+                    self._send_json(503, {"error": "STT model not available; use browser fallback"})
                     return
                 self._send_json(200, result)
             except Exception as exc:
@@ -169,26 +194,43 @@ class SaathiHandler(SimpleHTTPRequestHandler):
         sys.stdout.flush()
 
 
-def _bootstrap_models_in_background():
-    if os.environ.get("SAATHIVOICE_AUTO_DOWNLOAD", "1") != "1":
-        return
-    caps = engine.capabilities()
-    llm_caps = llm_router.capabilities()
-    if caps["tts_ready"] and len(caps["tts_engines"]) >= 2 and (MODELS_DIR / "whisper").exists() and llm_caps["llm_ready"]:
-        return
+def _download_worker():
     try:
-        from setup_models import ensure_models
-        threading.Thread(target=lambda: _safe_ensure_models(ensure_models), daemon=True).start()
-    except Exception as exc:
-        print(f"[SaathiVoice] Model auto-download skipped: {exc}")
-
-
-def _safe_ensure_models(ensure_fn):
-    try:
-        ensure_fn(MODELS_DIR)
+        ensure_models(
+            MODELS_DIR,
+            progress_cb=lambda step, pct: _set_download_state(status="downloading", step=step, progress=pct, error=""),
+        )
+        _set_download_state(status="warming", step="Loading Whisper, Piper & Qwen2.5-1.5B into memory...", progress=96, error="")
         _preload_all_engines()
+        _set_download_state(status="ready", step="Local neural models ready!", progress=100, error="")
     except Exception as exc:
-        print(f"[SaathiVoice] Background model download warning: {exc}")
+        print(f"[SaathiVoice] Background model download error: {exc}")
+        _set_download_state(status="error", step="Download failed", error=str(exc))
+
+
+def _start_local_model_download() -> dict:
+    with _DOWNLOAD_LOCK:
+        if local_models_installed(MODELS_DIR):
+            if not _MODELS_WARMED.is_set() and _DOWNLOAD_STATE["status"] != "warming":
+                _DOWNLOAD_STATE.update(status="warming", step="Warming local neural engines...", progress=96, error="")
+                threading.Thread(target=_download_worker, daemon=True).start()
+            elif _MODELS_WARMED.is_set():
+                _DOWNLOAD_STATE.update(status="ready", step="Local neural models ready!", progress=100, error="")
+            return dict(_DOWNLOAD_STATE)
+        if _DOWNLOAD_STATE["status"] in ("downloading", "warming"):
+            return dict(_DOWNLOAD_STATE)
+        _DOWNLOAD_STATE.update(status="downloading", step="Starting download (~1.7 GB)...", progress=1, error="")
+    threading.Thread(target=_download_worker, daemon=True).start()
+    return _get_download_state()
+
+
+def _bootstrap_models_in_background():
+    if local_models_installed(MODELS_DIR):
+        _set_download_state(status="warming", step="Warming local neural engines...", progress=96, error="")
+        threading.Thread(target=_download_worker, daemon=True).start()
+        return
+    if os.environ.get("SAATHIVOICE_AUTO_DOWNLOAD", "0") == "1":
+        _start_local_model_download()
 
 
 def _preload_all_engines():
@@ -202,7 +244,6 @@ def _preload_all_engines():
 def main():
     port = int(os.environ.get("PORT", "3000"))
     _bootstrap_models_in_background()
-    threading.Thread(target=_preload_all_engines, daemon=True).start()
     caps = engine.capabilities()
     llm_caps = llm_router.capabilities()
     server = ThreadingHTTPServer(("0.0.0.0", port), SaathiHandler)

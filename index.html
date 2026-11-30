@@ -242,17 +242,42 @@
                 Choose how speech recognition, voice, and AI assistant models run on the elder's phone.
               </p>
 
-              <!-- Option 1: On-Device Local Models -->
-              <label id="aiModeLocalCard" class="mode-option-card mode-option-card--selected" for="aiModeLocalRadio">
+              <!-- Option 1: Cloud Hosted (Default Light Mode) -->
+              <label id="aiModeCloudCard" class="mode-option-card mode-option-card--selected" for="aiModeCloudRadio">
                 <div class="mode-option-head">
                   <div class="mode-option-title-wrap">
-                    <input id="aiModeLocalRadio" type="radio" name="aiHostingMode" value="local" checked />
-                    <span class="mode-option-title">1. On-Device Download</span>
+                    <input id="aiModeCloudRadio" type="radio" name="aiHostingMode" value="cloud" checked />
+                    <span class="mode-option-title">1. SaathiVoice Cloud Hosted (Default)</span>
                   </div>
-                  <span class="mode-badge mode-badge--active">Active • Free</span>
+                  <span id="aiModeCloudBadge" class="mode-badge mode-badge--soon">API Key Required</span>
                 </div>
                 <p class="mode-option-desc">
-                  All AI models are downloaded once onto the phone and run locally with full privacy and offline support.
+                  Zero heavy on-device downloads — speech-to-text, voice, and agentic reasoning run in the cloud (Sarvam Saaras v4 STT, Bulbul v4-Flash TTS &amp; Sarvam-105B LLM). Requires internet and a configured server API key.
+                </p>
+                <div class="mode-specs-box mode-specs-box--muted">
+                  <div class="mode-specs-title">Designed for Budget / Older Elder Phones</div>
+                  <ul class="mode-specs-list">
+                    <li><strong>App Size:</strong> Lightweight (~25–40 MB; zero 1.7 GB download)</li>
+                    <li><strong>RAM:</strong> Works smoothly on 2–4 GB RAM phones</li>
+                    <li><strong>Connectivity:</strong> Active internet + <code>SARVAM_API_KEY</code> required for Cloud AI</li>
+                  </ul>
+                </div>
+                <div id="cloudShowcaseNotice" class="mode-showcase-note">
+                  ⚠️ Cloud API key is not configured on this server. Add <code>SARVAM_API_KEY</code> in <code>.env</code>, or download the offline local models below.
+                </div>
+              </label>
+
+              <!-- Option 2: On-Device Local Models (On-Demand Download) -->
+              <div id="aiModeLocalCard" class="mode-option-card mode-option-card--disabled">
+                <div class="mode-option-head">
+                  <label class="mode-option-title-wrap" for="aiModeLocalRadio">
+                    <input id="aiModeLocalRadio" type="radio" name="aiHostingMode" value="local" disabled />
+                    <span class="mode-option-title">2. On-Device Download</span>
+                  </label>
+                  <span id="aiModeLocalBadge" class="mode-badge mode-badge--soon">Not Downloaded</span>
+                </div>
+                <p class="mode-option-desc">
+                  Download all open-source AI models onto the device once and run 100% locally with full privacy and offline support.
                 </p>
                 <div class="mode-specs-box">
                   <div class="mode-specs-title">Minimum Phone Specifications Required</div>
@@ -264,35 +289,21 @@
                     <li><strong>OS:</strong> Android 11+ (64-bit) or iOS 16+</li>
                   </ul>
                 </div>
-                <div class="mode-runtime-status js-settings-local-status">
-                  🟢 Local neural stack active on this host
-                </div>
-              </label>
-
-              <!-- Option 2: Cloud Hosted (Paid Plan / Sarvam Experimental) -->
-              <label id="aiModeCloudCard" class="mode-option-card mode-option-card--disabled" for="aiModeCloudRadio" aria-disabled="true">
-                <div class="mode-option-head">
-                  <div class="mode-option-title-wrap">
-                    <input id="aiModeCloudRadio" type="radio" name="aiHostingMode" value="cloud" disabled />
-                    <span class="mode-option-title">2. SaathiVoice Cloud Hosted</span>
+                <div class="mode-download-actions">
+                  <button id="downloadLocalModelsBtn" type="button" class="mode-download-btn">
+                    ⬇️ Download Local Models (~1.7 GB)
+                  </button>
+                  <div id="localDownloadProgressWrap" class="mode-download-progress hidden">
+                    <div class="mode-download-track">
+                      <div id="localDownloadBar" class="mode-download-fill" style="width: 0%"></div>
+                    </div>
+                    <div id="localDownloadText" class="mode-download-text">Preparing download...</div>
                   </div>
-                  <span id="aiModeCloudBadge" class="mode-badge mode-badge--soon">Paid Plan • Coming Soon</span>
                 </div>
-                <p class="mode-option-desc">
-                  All AI, speech-to-text, and voice models are hosted in the cloud (Sarvam Saaras v4 STT, Bulbul v4-Flash TTS &amp; Sarvam-105B LLM). Requires internet — zero heavy downloads on the phone.
-                </p>
-                <div class="mode-specs-box mode-specs-box--muted">
-                  <div class="mode-specs-title">Designed for Budget / Older Elder Phones</div>
-                  <ul class="mode-specs-list">
-                    <li><strong>App Size:</strong> Lightweight (~25–40 MB; zero 1.7 GB download)</li>
-                    <li><strong>RAM:</strong> Works smoothly on 2–4 GB RAM phones</li>
-                    <li><strong>Connectivity:</strong> Active internet required for AI; SOS SMS &amp; Memory Vault stay cached offline</li>
-                  </ul>
+                <div class="mode-runtime-status js-settings-local-status">
+                  ⏳ Local models not downloaded yet
                 </div>
-                <div id="cloudShowcaseNotice" class="mode-showcase-note">
-                  🔮 Future Phase-2 option: not currently enabled in this local prototype. On low-RAM phones where local models aren't feasible, this cloud plan handles inference remotely.
-                </div>
-              </label>
+              </div>
             </div>
           </div>
 

@@ -5,7 +5,7 @@ export function createDefaultData() {
   return {
     elderName: "Dadaji",
     asrLang: "en-IN",
-    aiHostingMode: "local",
+    aiHostingMode: "cloud",
     places: [
       {
         id: "place-home",

@@ -12,6 +12,11 @@ export const engineCapabilities = {
   tts_engines: [],
   llm_ready: false,
   llm_engine: "rule-fallback",
+  local_stt_ready: false,
+  local_tts_ready: false,
+  local_llm_ready: false,
+  local_models_ready: false,
+  local_download: { status: "not_downloaded", step: "", progress: 0, error: "" },
   cloud_ready: false,
   cloud_stt_engine: null,
   cloud_tts_engine: null,
@@ -34,6 +39,11 @@ export async function refreshEngineCapabilities() {
       engineCapabilities.tts_engines = Array.isArray(data.tts_engines) ? data.tts_engines : [];
       engineCapabilities.llm_ready = Boolean(data.llm_ready);
       engineCapabilities.llm_engine = data.llm_engine || "rule-fallback";
+      engineCapabilities.local_stt_ready = Boolean(data.local_stt_ready);
+      engineCapabilities.local_tts_ready = Boolean(data.local_tts_ready);
+      engineCapabilities.local_llm_ready = Boolean(data.local_llm_ready);
+      engineCapabilities.local_models_ready = Boolean(data.local_models_ready);
+      engineCapabilities.local_download = data.local_download || { status: "not_downloaded", step: "", progress: 0, error: "" };
       engineCapabilities.cloud_ready = Boolean(data.cloud_ready);
       engineCapabilities.cloud_stt_engine = data.cloud_stt_engine || null;
       engineCapabilities.cloud_tts_engine = data.cloud_tts_engine || null;
@@ -141,19 +151,19 @@ export function stopSpeaking() {
  * Speak text using local open-source Indic neural TTS (/api/tts: Piper + AI4Bharat VITS Rasa-13)
  * at 0.85x speed, falling back cleanly to browser speechSynthesis when offline or unavailable.
  */
-export async function speakText(text, langInput = "hi", { offline = false, aiMode = "local" } = {}) {
+export async function speakText(text, langInput = "hi", { offline = false, aiMode = "cloud" } = {}) {
   const clean = (text || "").trim();
   if (!clean) return;
 
   const norm = normalizeLang(langInput);
   stopSpeaking();
 
-  const canUseLocalTts =
+  const canUseServerTts =
     !offline &&
-    engineCapabilities.tts_ready &&
-    (engineCapabilities.tts_languages.includes(norm) || engineCapabilities.tts_languages.includes("hi"));
+    ((aiMode === "cloud" && engineCapabilities.cloud_ready) ||
+      (aiMode === "local" && engineCapabilities.local_tts_ready));
 
-  if (canUseLocalTts) {
+  if (canUseServerTts) {
     try {
       const controller = new AbortController();
       const fetchTimer = setTimeout(() => controller.abort(), 15000);
@@ -333,17 +343,18 @@ export class VoiceRecognizer {
     }
   }
 
-  async listen({ lang = "hi-IN", offline = false, aiMode = "local", keyterms = [], onInterim, onTranscribing, onResult, onError }) {
+  async listen({ lang = "hi-IN", offline = false, aiMode = "cloud", keyterms = [], onInterim, onTranscribing, onResult, onError }) {
     this.stop();
 
-    const canUseWhisper =
+    const canUseServerStt =
       !offline &&
-      engineCapabilities.stt_ready &&
+      ((aiMode === "cloud" && engineCapabilities.cloud_ready) ||
+        (aiMode === "local" && engineCapabilities.local_stt_ready)) &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
       typeof MediaRecorder !== "undefined";
 
-    if (canUseWhisper) {
+    if (canUseServerStt) {
       const started = await this._listenViaWhisper({ lang, aiMode, keyterms, onInterim, onTranscribing, onResult, onError });
       if (started) return;
     }

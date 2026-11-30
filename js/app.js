@@ -105,10 +105,15 @@ const el = {
   memorySaveStatus: document.getElementById("memorySaveStatus"),
   aiModeLocalCard: document.getElementById("aiModeLocalCard"),
   aiModeLocalRadio: document.getElementById("aiModeLocalRadio"),
+  aiModeLocalBadge: document.getElementById("aiModeLocalBadge"),
   aiModeCloudCard: document.getElementById("aiModeCloudCard"),
   aiModeCloudRadio: document.getElementById("aiModeCloudRadio"),
   aiModeCloudBadge: document.getElementById("aiModeCloudBadge"),
   cloudShowcaseNotice: document.getElementById("cloudShowcaseNotice"),
+  downloadLocalModelsBtn: document.getElementById("downloadLocalModelsBtn"),
+  localDownloadProgressWrap: document.getElementById("localDownloadProgressWrap"),
+  localDownloadBar: document.getElementById("localDownloadBar"),
+  localDownloadText: document.getElementById("localDownloadText"),
   activeItemsList: document.getElementById("activeItemsList"),
   activityLogList: document.getElementById("activityLogList"),
   clearLogsBtn: document.getElementById("clearLogsBtn"),
@@ -311,10 +316,10 @@ function renderFlowOverlay(html, extraClass = "") {
 }
 
 function getActiveAiMode() {
-  if (!state.offlineMode && state.data.aiHostingMode === "cloud" && engineCapabilities.cloud_ready) {
-    return "cloud";
+  if (!state.offlineMode && state.data.aiHostingMode === "local" && engineCapabilities.local_models_ready) {
+    return "local";
   }
-  return "local";
+  return "cloud";
 }
 
 function getSttKeyterms() {
@@ -489,7 +494,12 @@ function cancelInFlightInteraction({ reopenMic = false } = {}) {
 }
 
 async function routeWithLlmAgent(utterance, lang) {
-  if (state.offlineMode || !engineCapabilities.llm_ready) return null;
+  const mode = getActiveAiMode();
+  const modeReady =
+    mode === "cloud"
+      ? Boolean(engineCapabilities.cloud_ready)
+      : Boolean(engineCapabilities.local_llm_ready);
+  if (state.offlineMode || !modeReady) return null;
   if (state.routeController) {
     try {
       state.routeController.abort();
@@ -1779,50 +1789,118 @@ function escapeAttr(str) {
   return escapeHtml(str).replace(/"/g, "&quot;");
 }
 
+let localDownloadAutoSwitch = false;
+let badgePollTimer = null;
+
 function syncSettingsModeUI() {
   const cloudReady = Boolean(engineCapabilities.cloud_ready);
-  if (!cloudReady && state.data.aiHostingMode === "cloud") {
-    state.data.aiHostingMode = "local";
+  const localReady = Boolean(engineCapabilities.local_models_ready);
+  const dl = engineCapabilities.local_download || { status: "not_downloaded", step: "", progress: 0, error: "" };
+  const isDownloading = dl.status === "downloading" || dl.status === "warming";
+
+  if (!localReady && state.data.aiHostingMode === "local") {
+    state.data.aiHostingMode = "cloud";
     saveData(state.data);
   }
+  if (localDownloadAutoSwitch && localReady && engineCapabilities.warmed) {
+    localDownloadAutoSwitch = false;
+    state.data.aiHostingMode = "local";
+    saveData(state.data);
+    addActivityLog(state.data, {
+      type: "system",
+      title: "Local AI models downloaded & activated",
+      detail: "Faster-Whisper, Piper EN/HI & Qwen2.5-1.5B are ready offline.",
+      lang: state.lastLang,
+    });
+    renderLogs();
+  }
+
   const activeMode = getActiveAiMode();
 
-  if (el.aiModeLocalRadio) el.aiModeLocalRadio.checked = activeMode === "local";
   if (el.aiModeCloudRadio) {
-    el.aiModeCloudRadio.disabled = !cloudReady;
+    el.aiModeCloudRadio.disabled = false;
     el.aiModeCloudRadio.checked = activeMode === "cloud";
   }
+  if (el.aiModeLocalRadio) {
+    el.aiModeLocalRadio.disabled = !localReady;
+    el.aiModeLocalRadio.checked = activeMode === "local";
+  }
+
+  if (el.aiModeCloudCard) {
+    el.aiModeCloudCard.classList.remove("mode-option-card--disabled");
+    el.aiModeCloudCard.classList.toggle("mode-option-card--selected", activeMode === "cloud");
+    el.aiModeCloudCard.setAttribute("aria-disabled", "false");
+  }
   if (el.aiModeLocalCard) {
+    el.aiModeLocalCard.classList.toggle("mode-option-card--disabled", !localReady);
     el.aiModeLocalCard.classList.toggle("mode-option-card--selected", activeMode === "local");
   }
-  if (el.aiModeCloudCard) {
-    el.aiModeCloudCard.classList.toggle("mode-option-card--disabled", !cloudReady);
-    el.aiModeCloudCard.classList.toggle("mode-option-card--selected", activeMode === "cloud");
-    el.aiModeCloudCard.setAttribute("aria-disabled", String(!cloudReady));
-  }
+
   if (el.aiModeCloudBadge) {
     if (cloudReady) {
       el.aiModeCloudBadge.textContent = activeMode === "cloud" ? "Sarvam AI • Active" : "Sarvam AI • Ready";
       el.aiModeCloudBadge.className = `mode-badge ${activeMode === "cloud" ? "mode-badge--active" : "mode-badge--soon"}`;
     } else {
-      el.aiModeCloudBadge.textContent = "Paid Plan • Coming Soon";
+      el.aiModeCloudBadge.textContent = "API Key Needed";
       el.aiModeCloudBadge.className = "mode-badge mode-badge--soon";
     }
   }
   if (el.cloudShowcaseNotice) {
     el.cloudShowcaseNotice.textContent = cloudReady
-      ? `🟢 Sarvam AI configured on server (${engineCapabilities.cloud_stt_engine} + ${engineCapabilities.cloud_tts_engine} + ${engineCapabilities.cloud_llm_engine}). Select this card to test full cloud inference.`
-      : "🔮 Future Phase-2 option: not currently enabled in this local prototype. On low-RAM phones where local models aren't feasible, this cloud plan handles inference remotely.";
+      ? `🟢 Sarvam AI configured on server (${engineCapabilities.cloud_stt_engine} + ${engineCapabilities.cloud_tts_engine} + ${engineCapabilities.cloud_llm_engine}).`
+      : "⚠️ Cloud API key is not configured on this server. Add SARVAM_API_KEY in .env, or click Download Local Models below to run offline.";
   }
 
-  const localLlmPart = engineCapabilities.llm_ready ? ` + ${engineCapabilities.llm_engine}` : "";
-  const localLabel = !engineCapabilities.tts_ready
-    ? `🟡 Browser Fallback (${engineCapabilities.stt_engine}${localLlmPart})`
+  if (el.aiModeLocalBadge) {
+    if (isDownloading) {
+      el.aiModeLocalBadge.textContent = dl.status === "warming" ? "Warming Up..." : `Downloading ${dl.progress || 0}%`;
+      el.aiModeLocalBadge.className = "mode-badge mode-badge--soon";
+    } else if (localReady && engineCapabilities.warmed) {
+      el.aiModeLocalBadge.textContent = activeMode === "local" ? "Active • Free" : "Ready • Free";
+      el.aiModeLocalBadge.className = `mode-badge ${activeMode === "local" ? "mode-badge--active" : "mode-badge--soon"}`;
+    } else if (localReady) {
+      el.aiModeLocalBadge.textContent = "Warming Up...";
+      el.aiModeLocalBadge.className = "mode-badge mode-badge--soon";
+    } else {
+      el.aiModeLocalBadge.textContent = "Not Downloaded";
+      el.aiModeLocalBadge.className = "mode-badge mode-badge--soon";
+    }
+  }
+
+  if (el.downloadLocalModelsBtn) {
+    el.downloadLocalModelsBtn.classList.toggle("hidden", localReady);
+    el.downloadLocalModelsBtn.disabled = isDownloading;
+    el.downloadLocalModelsBtn.textContent = isDownloading
+      ? `⏳ ${dl.step || "Downloading local models..."}`
+      : dl.status === "error"
+      ? "🔄 Retry Download Local Models (~1.7 GB)"
+      : "⬇️ Download Local Models (~1.7 GB)";
+  }
+  if (el.localDownloadProgressWrap) {
+    el.localDownloadProgressWrap.classList.toggle("hidden", !isDownloading && dl.status !== "error");
+  }
+  if (el.localDownloadBar) {
+    el.localDownloadBar.style.width = `${Math.max(4, Math.min(100, Number(dl.progress || 0)))}%`;
+  }
+  if (el.localDownloadText) {
+    el.localDownloadText.textContent =
+      dl.status === "error"
+        ? `❌ ${dl.error || "Download failed — check internet and retry."}`
+        : `${dl.step || "Preparing..."} (${dl.progress || 0}%)`;
+  }
+
+  const localLlmPart = engineCapabilities.local_llm_ready ? ` + ${engineCapabilities.llm_engine}` : "";
+  const localLabel = isDownloading
+    ? `⏳ ${dl.step || "Downloading models..."} (${dl.progress || 0}%)`
+    : !localReady
+    ? "⏳ Local models not downloaded (~1.7 GB)"
     : engineCapabilities.warmed
     ? `🟢 Local Neural Stack: ${engineCapabilities.stt_engine} + ${engineCapabilities.tts_engines.join(", ")}${localLlmPart}`
     : `🟡 Warming up Local Neural Stack (${engineCapabilities.stt_engine}${localLlmPart})...`;
 
-  const cloudLabel = `☁️ Sarvam Cloud Stack: ${engineCapabilities.cloud_stt_engine} + ${engineCapabilities.cloud_tts_engine} + ${engineCapabilities.cloud_llm_engine}`;
+  const cloudLabel = cloudReady
+    ? `☁️ Sarvam Cloud Stack: ${engineCapabilities.cloud_stt_engine} + ${engineCapabilities.cloud_tts_engine} + ${engineCapabilities.cloud_llm_engine}`
+    : "⚠️ Cloud Default (No API Key) — Open Caretaker → Settings → Download Local Models";
 
   document.querySelectorAll(".js-settings-local-status").forEach((node) => {
     node.textContent = localLabel;
@@ -1844,8 +1922,11 @@ async function updateEngineBadges() {
     });
   }
 
-  if (caps.tts_ready && !caps.warmed) {
-    setTimeout(updateEngineBadges, 2000);
+  const dlStatus = caps.local_download?.status;
+  const needsPoll = dlStatus === "downloading" || dlStatus === "warming" || (caps.local_models_ready && !caps.warmed);
+  if (needsPoll) {
+    clearTimeout(badgePollTimer);
+    badgePollTimer = setTimeout(updateEngineBadges, 1500);
   }
 }
 
@@ -2016,16 +2097,18 @@ function init() {
   el.saveMemoryBtn?.addEventListener("click", () => saveCaretakerChanges(el.memorySaveStatus));
 
   const onAiHostingModeChange = (mode) => {
-    if (mode === "cloud" && !engineCapabilities.cloud_ready) return;
-    state.data.aiHostingMode = mode === "cloud" ? "cloud" : "local";
+    if (mode === "local" && !engineCapabilities.local_models_ready) return;
+    state.data.aiHostingMode = mode === "local" ? "local" : "cloud";
     saveData(state.data);
     syncSettingsModeUI();
     addActivityLog(state.data, {
       type: "system",
-      title: state.data.aiHostingMode === "cloud" ? "Switched to Sarvam Cloud Hosted AI" : "Switched to On-Device Local AI",
+      title: state.data.aiHostingMode === "cloud" ? "Switched to Cloud Hosted AI" : "Switched to On-Device Local AI",
       detail:
         state.data.aiHostingMode === "cloud"
-          ? "Using Sarvam Saaras v4 STT, Bulbul v4-Flash TTS & Sarvam-105B LLM."
+          ? engineCapabilities.cloud_ready
+            ? "Using Sarvam Saaras v4 STT, Bulbul v4-Flash TTS & Sarvam-105B LLM."
+            : "Cloud Hosted selected (configure SARVAM_API_KEY in .env or download local models)."
           : "Using local Faster-Whisper, Piper VITS & Qwen2.5-1.5B-Instruct.",
       lang: state.lastLang,
     });
@@ -2033,6 +2116,25 @@ function init() {
   };
   el.aiModeLocalRadio?.addEventListener("change", () => onAiHostingModeChange("local"));
   el.aiModeCloudRadio?.addEventListener("change", () => onAiHostingModeChange("cloud"));
+
+  el.downloadLocalModelsBtn?.addEventListener("click", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    localDownloadAutoSwitch = true;
+    try {
+      const res = await fetch("/api/models/download", { method: "POST" });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.local_download) {
+          engineCapabilities.local_download = json.local_download;
+        }
+      }
+    } catch {
+      // Poll health cleanly below
+    }
+    syncSettingsModeUI();
+    updateEngineBadges();
+  });
 
   // Desktop collapsible drawer
   el.toggleDrawerBtn.addEventListener("click", () => {

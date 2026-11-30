@@ -13,16 +13,11 @@ A family caretaker sets up personal details once; the elder operates everything 
 
 ## AI Hosting Modes (Caretaker Hub → Settings)
 
-SaathiVoice supports two AI execution modes, switchable in **Caretaker Hub → Settings**:
+SaathiVoice starts fast in **Cloud Hosted mode by default** (no ~1.7 GB model downloads during build) and supports downloading the full offline neural stack on demand from **Caretaker Hub → Settings**:
 
-### 1. On-Device Local Mode *(Default — Requires Model Download)*
-- **Requires ~1.6–1.7 GB model download** (`faster-whisper-small` STT, `Piper VITS` Hindi & English TTS, and `Qwen2.5-1.5B-Instruct` `Q4_K_M` LLM).
-- **Zero API keys required:** During `docker compose up --build` (or `python setup_models.py`), all models are downloaded once into `models/` and run locally with full privacy and offline support.
-- Designed for phones/hosts with at least **6 GB RAM** and **3.5–4 GB free storage**.
-
-### 2. Cloud Hosted / API Key Mode *(Requires `SARVAM_API_KEY`)*
+### 1. Cloud Hosted / API Key Mode *(Default — Requires `SARVAM_API_KEY`)*
 - Powered by **Sarvam AI** (`saaras:v4` STT, `bulbul:v4-flash` TTS, and `sarvam-105b` LLM) — **no local model inference downloads required**, built for lighter devices (`2–4 GB RAM` phones) with an active internet connection.
-- **API Key Configuration Required:** Option 2 (**SaathiVoice Cloud Hosted**) stays locked in Settings until `SARVAM_API_KEY` is configured on the server:
+- **API Key Configuration Required:** Configure `SARVAM_API_KEY` on the server via `.env` so Cloud Hosted mode works:
   ```bash
   cp .env.example .env
   # Edit .env and set: SARVAM_API_KEY=your_sarvam_api_key
@@ -30,19 +25,27 @@ SaathiVoice supports two AI execution modes, switchable in **Caretaker Hub → S
 - Optional overrides in `.env`: `SAATHIVOICE_SARVAM_STT_MODEL`, `SAATHIVOICE_SARVAM_TTS_MODEL`, `SAATHIVOICE_SARVAM_LLM_MODEL`.
 - `.env` is ignored by both `.gitignore` and `.dockerignore` so keys are only read server-side and never exposed to the browser or committed to git.
 
+### 2. On-Device Local Mode *(Zero API Keys — On-Demand ~1.7 GB Download)*
+- **Requires ~1.6–1.7 GB model download** (`faster-whisper-small` STT, `Piper VITS` Hindi & English TTS, and `Qwen2.5-1.5B-Instruct` `Q4_K_M` LLM).
+- If you do not configure a Cloud API key (or want 100% offline/private inference):
+  1. Hold **Caretaker** for **3 seconds** (or focus + press `Enter`) and enter PIN **`1234`**.
+  2. Open **Settings** and click **`⬇️ Download Local Models (~1.7 GB)`**.
+  3. Models download into the persistent `saathivoice_models` Docker volume (`/app/models`) with live progress and activate automatically once warmed.
+- Designed for phones/hosts with at least **6 GB RAM** and **3.5–4 GB free storage**.
+
 ---
 
 ## One-Command Docker Startup
 
-By default, `docker compose up --build` downloads and caches the local open-source **Faster-Whisper (`small`, int8)** STT model, **Piper VITS** Hindi + English TTS models, and **LangChain + Qwen2.5-1.5B-Instruct (`Q4_K_M` GGUF)** router into the image, and forwards any `SARVAM_API_KEY` from `.env` if present:
+`docker compose up --build` builds a lightweight image without pre-downloading the 1.7 GB local models, and forwards any `SARVAM_API_KEY` from `.env` if present:
 
 ```bash
 docker compose up --build
 ```
 
-Then open **[http://localhost:3000](http://localhost:3000)** (health check: `http://localhost:3000/api/health`, tool registry: `http://localhost:3000/api/tools`). Demo Controls show the active stack (`🟢 Local Neural Stack` or `☁️ Sarvam Cloud Stack` when Cloud Hosted mode is selected in **Settings**).
+Then open **[http://localhost:3000](http://localhost:3000)** (health check: `http://localhost:3000/api/health`, tool registry: `http://localhost:3000/api/tools`). Demo Controls show the active stack (`☁️ Sarvam Cloud Stack`, `⚠️ Cloud Default (No API Key)`, or `🟢 Local Neural Stack` once downloaded in **Settings**).
 
-*(To skip automatic local model downloads when testing Cloud API mode locally without Docker, set `SAATHIVOICE_AUTO_DOWNLOAD=0`; when offline or without local models/keys, SaathiVoice falls back gracefully to the browser Web Speech API.)*
+*(Optional: to automatically download local models on startup instead of using the UI button, set `SAATHIVOICE_AUTO_DOWNLOAD=1` in `.env`, or build with `--build-arg PRELOAD_LOCAL_MODELS=1`. When offline without downloaded models or API keys, SaathiVoice falls back gracefully to the browser Web Speech API.)*
 
 ---
 
@@ -52,12 +55,11 @@ Then open **[http://localhost:3000](http://localhost:3000)** (health check: `htt
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-pip install -r requirements-cloud.txt   # Optional: required for Sarvam Cloud API mode
-python setup_models.py                  # Downloads Faster-Whisper, Piper EN/HI, and Qwen2.5-1.5B (~1.6–1.7 GB)
+pip install -r requirements-cloud.txt   # Required for Sarvam Cloud API mode
 python server.py
 ```
 
-If you plan to use **Cloud Hosted (API Key) mode**, configure `.env` (`cp .env.example .env` and set `SARVAM_API_KEY`) before starting `server.py`.
+Configure `.env` (`cp .env.example .env` and set `SARVAM_API_KEY`) for Cloud mode, or click **Settings → Download Local Models** in the web UI (or run `python setup_models.py`) to download the offline models.
 
 Open **[http://localhost:3000](http://localhost:3000)**.
 

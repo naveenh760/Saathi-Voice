@@ -108,18 +108,18 @@ class VoiceEngine:
                         tts_engines.append(cfg["engine"])
 
         whisper_dir = MODELS_DIR / "whisper"
-        stt_ready = WhisperModel is not None and (
-            (whisper_dir.exists() and any(whisper_dir.iterdir()))
-            or os.environ.get("SAATHIVOICE_AUTO_DOWNLOAD", "1") == "1"
-        )
+        local_stt_ready = WhisperModel is not None and whisper_dir.exists() and any(whisper_dir.iterdir())
+        local_tts_ready = len(tts_langs) > 0
         cloud_ready = self.sarvam_ready()
         stt_model = os.environ.get("SAATHIVOICE_SARVAM_STT_MODEL", "saaras:v4")
         tts_model = os.environ.get("SAATHIVOICE_SARVAM_TTS_MODEL", "bulbul:v4-flash")
 
         return {
-            "stt_ready": stt_ready or cloud_ready,
-            "stt_engine": "faster-whisper-small" if stt_ready else ("sarvam-" + stt_model if cloud_ready else "browser-web-speech"),
-            "tts_ready": len(tts_langs) > 0 or cloud_ready,
+            "local_stt_ready": local_stt_ready,
+            "local_tts_ready": local_tts_ready,
+            "stt_ready": local_stt_ready or cloud_ready,
+            "stt_engine": "faster-whisper-small" if local_stt_ready else ("sarvam-" + stt_model if cloud_ready else "not-downloaded"),
+            "tts_ready": local_tts_ready or cloud_ready,
             "tts_languages": tts_langs if tts_langs else (["en", "hi", "hinglish"] if cloud_ready else []),
             "tts_engines": tts_engines,
             "cloud_speech_ready": cloud_ready,
@@ -281,7 +281,7 @@ class VoiceEngine:
             "engine": f"sarvam-{stt_model}",
         }
 
-    def synthesize_wav(self, text: str, lang: str = "hi", speed: float = 0.94, mode: str = "local"):
+    def synthesize_wav(self, text: str, lang: str = "hi", speed: float = 0.94, mode: str = "cloud"):
         clean_text = self.normalize_for_tts(text, lang=lang)
         if not clean_text:
             raise ValueError("Empty text")
@@ -290,13 +290,16 @@ class VoiceEngine:
         if norm_lang not in LANGUAGE_REGISTRY:
             norm_lang = "hi"
 
-        if mode == "cloud" and self.sarvam_ready():
+        if mode == "cloud":
+            if not self.sarvam_ready():
+                return None
             try:
                 wav = self._synthesize_sarvam(clean_text, norm_lang, speed)
                 if wav:
                     return wav
             except Exception as exc:
-                print(f"[SaathiVoice] Sarvam TTS fallback to local: {exc}")
+                print(f"[SaathiVoice] Sarvam TTS failed: {exc}")
+                return None
 
         length_scale = max(0.75, min(1.45, 1.0 / max(0.55, float(speed))))
         voice = self._get_piper(norm_lang)
@@ -317,16 +320,17 @@ class VoiceEngine:
         audio_bytes: bytes,
         mime_type: str = "audio/webm",
         lang_hint: str = None,
-        mode: str = "local",
+        mode: str = "cloud",
         keyterms: list = None,
     ):
-        if mode == "cloud" and self.sarvam_ready():
+        if mode == "cloud":
+            if not self.sarvam_ready():
+                return None
             try:
-                res = self._transcribe_sarvam(audio_bytes, mime_type=mime_type, lang_hint=lang_hint, keyterms=keyterms)
-                if res is not None:
-                    return res
+                return self._transcribe_sarvam(audio_bytes, mime_type=mime_type, lang_hint=lang_hint, keyterms=keyterms)
             except Exception as exc:
-                print(f"[SaathiVoice] Sarvam STT fallback to local: {exc}")
+                print(f"[SaathiVoice] Sarvam STT failed: {exc}")
+                return None
 
         model = self._get_whisper()
         if model is None:

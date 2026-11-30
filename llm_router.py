@@ -70,8 +70,9 @@ class LlmIntentRouter:
         cloud_ready = self.sarvam_ready()
         sarvam_model = os.environ.get("SAATHIVOICE_SARVAM_LLM_MODEL", "sarvam-105b")
         return {
+            "local_llm_ready": local_ready,
             "llm_ready": local_ready or cloud_ready,
-            "llm_engine": "langchain+qwen2.5-1.5b-instruct" if local_ready else (f"sarvam-{sarvam_model}" if cloud_ready else "rule-fallback"),
+            "llm_engine": "langchain+qwen2.5-1.5b-instruct" if local_ready else (f"sarvam-{sarvam_model}" if cloud_ready else "not-downloaded"),
             "cloud_llm_ready": cloud_ready,
             "cloud_llm_engine": f"sarvam-{sarvam_model}" if cloud_ready else None,
             "tools_registered": [t["name"] for t in TOOL_SCHEMAS],
@@ -300,16 +301,16 @@ class LlmIntentRouter:
             return raw
         return ""
 
-    def route_and_execute(self, utterance: str, context: dict, lang: str = "hi", mode: str = "local") -> dict:
+    def route_and_execute(self, utterance: str, context: dict, lang: str = "hi", mode: str = "cloud") -> dict:
         text = (utterance or "").strip()
         if not text:
             return self.executor.execute("unrecognized", {}, context, lang=lang, confidence="low")
 
-        use_cloud = mode == "cloud" and self.sarvam_ready()
+        use_cloud = mode == "cloud"
+        if use_cloud and not self.sarvam_ready():
+            return None
         if not use_cloud and self._get_llm() is None:
-            if not self.sarvam_ready():
-                return None
-            use_cloud = True
+            return None
 
         mode_token = _ACTIVE_AI_MODE.set("cloud" if use_cloud else "local")
         try:
